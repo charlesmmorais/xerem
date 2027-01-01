@@ -40,6 +40,10 @@ Nada mais a fazer. CPU parada.
 | 8 | Drivers no papel do IOKit | A fazer |
 | 9 | dyld e libSystem (extensão) | A fazer |
 
+## Como sabemos que é compatível
+
+Os [programas de teste](programas/README.md) rodam primeiro no XNU de verdade, e a resposta dele vira o gabarito. Dois já passaram por lá e esperam o grão 4, quando o Xerém vai carregá-los.
+
 ## Regras do projeto
 
 - **Caber na cabeça.** O teto é de 10 mil linhas até o grão 8.

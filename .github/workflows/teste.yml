@@ -18,4 +18,5 @@ jobs:
         working-directory: kernel
       - run: cargo clippy --release -- -D warnings
         working-directory: kernel
+      - run: ./programas/montar.sh
       - run: ./xerem.sh testar
