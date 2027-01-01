@@ -1,6 +1,6 @@
 [package]
 name = "xerem"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 description = "Um XNU em grãos: kernel didático em Rust, compatível com XNU, para x86_64"
@@ -12,9 +12,12 @@ publish = false
 [features]
 # Ligada só nos testes: o kernel encerra o QEMU com um código de resultado.
 teste = []
+# Estoura a pilha de propósito, para conferir que o kernel sabe contar o que houve.
+teste-estouro = ["teste"]
 
 [profile.dev]
 panic = "abort"
+strip = "debuginfo" # o linker.ld não prevê as seções de depuração
 
 [profile.release]
 panic = "abort"

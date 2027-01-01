@@ -5,6 +5,9 @@ De onde vem cada número ou formato que o kernel não inventou. Anotamos valores
 | Item | Onde é usado | Origem |
 | --- | --- | --- |
 | Marca de revisão do protocolo e estado da CPU no início | `limine.rs`, `main.rs` | [Protocolo de boot do Limine](https://github.com/limine-bootloader/limine-protocol/blob/509d88368e72cd76b6e334a293640d51dc34e253/PROTOCOL.md) |
+| Pedidos ao Limine: janela física, mapa de memória e endereço do kernel | `limine.rs` | O mesmo documento |
+| Formato das tabelas de páginas, GDT, TSS, IDT, CR0, CR2, CR3 e EFER | `memoria/tabelas.rs`, `segmentos.rs`, `excecoes.rs`, `cpu.rs` | Manual da Intel, volume 3, e manual da AMD, volume 2 |
+| Ideia da tabela de recuperação de faltas | `excecoes.rs`, `linker.ld` | Técnica comum em kernels; o XNU a usa em `osfmk/i386/trap.c` |
 | Registradores do 16550 e endereço da COM1 | `serial.rs` | Documentação pública do chip 16550 e convenção do PC |
 | Porta `0xf4` e código de saída | `cpu.rs`, `xerem.sh` | Dispositivo `isa-debug-exit` do QEMU |
 | Formato Mach-O: cabeçalho, `LC_SEGMENT_64` e `LC_UNIXTHREAD` | `programas/macho.py` | Definições públicas em `EXTERNAL_HEADERS/mach-o/loader.h` e `osfmk/mach/i386/thread_status.h`, do XNU |

@@ -17,18 +17,40 @@ SECTIONS
 {
     . = 0xffffffff80000000;
 
+    /* As marcas codigo_*, constantes_* e dados_* dizem ao kernel onde ele mesmo
+     * está, para ele remapear cada parte com a permissão certa. */
+    codigo_inicio = .;
     .text : { *(.text .text.*) } :codigo
-
     . = ALIGN(4096);
-    .rodata : { *(.rodata .rodata.*) } :constantes
+    codigo_fim = .;
 
+    constantes_inicio = .;
+    .rodata : {
+        /* Pares (instrução que pode falhar, onde continuar); ver excecoes.rs. */
+        . = ALIGN(8);
+        recuperacao_inicio = .;
+        KEEP(*(.rodata.recuperacao))
+        recuperacao_fim = .;
+        *(.rodata .rodata.*)
+    } :constantes
     . = ALIGN(4096);
+    constantes_fim = .;
+
+    dados_inicio = .;
     .data : {
-        /* O Limine procura a marca de revisão aqui e escreve a resposta nela. */
+        /* O Limine procura os pedidos aqui e escreve as respostas neles. */
         KEEP(*(.limine_requests))
         *(.data .data.*)
+        *(.got .got.*) /* endereços que o compilador prefere buscar na memória */
     } :dados
     .bss : { *(.bss .bss.*) *(COMMON) } :dados
+    . = ALIGN(4096);
+    dados_fim = .;
+
+    /* Nomes das funções, para depurar. Ficam no arquivo e não vão para a memória. */
+    .symtab : { *(.symtab) }
+    .shstrtab : { *(.shstrtab) }
+    .strtab : { *(.strtab) }
 
     /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) }
 }

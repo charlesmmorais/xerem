@@ -2,7 +2,7 @@
 # Compila, roda e testa o Xerém.
 #
 #   ./xerem.sh rodar     abre no QEMU; para sair: Ctrl+A, depois X
-#   ./xerem.sh testar    confere a saída em BIOS e em UEFI
+#   ./xerem.sh testar    confere a saída em vários cenários
 #   ./xerem.sh compilar  só gera build/xerem.iso
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -56,15 +56,13 @@ firmware_uefi() {
     return 1
 }
 
-# testar_em NOME [opções extras do QEMU]
+# testar_em NOME CÓDIGO TEXTO [opções extras do QEMU]
 testar_em() {
-    local nome=$1 saida="build/saida-$1.txt" codigo=0
-    shift
+    local nome=$1 esperado=$2 texto=$3 saida="build/saida-$1.txt" codigo=0
+    shift 3
     timeout 90 "${QEMU[@]}" "$@" -display none -serial "file:$saida" \
         -device isa-debug-exit,iobase=0xf4,iosize=0x04 || codigo=$?
-    # O QEMU sai com (valor * 2) + 1: sucesso 0x10 vira 33, falha 0x11 vira 35.
-    # Sem ^ no padrão: em UEFI o firmware escreve antes, na mesma linha.
-    if [ "$codigo" -eq 33 ] && grep -aq 'Xerém .* (grão 1)' "$saida"; then
+    if [ "$codigo" -eq "$esperado" ] && grep -aq "$texto" "$saida"; then
         echo "ok     $nome"
     else
         echo "FALHOU $nome (código $codigo); saída em $saida:"
@@ -73,14 +71,23 @@ testar_em() {
     fi
 }
 
+# O QEMU sai com (valor * 2) + 1: sucesso 0x10 vira 33, falha 0x11 vira 35.
+SUCESSO=33
+PANICO=35
+
 case "${1:-}" in
     compilar) compilar ;;
     rodar) compilar; exec "${QEMU[@]}" -nographic ;;
     testar)
         uefi=$(firmware_uefi)
         compilar --features teste
-        testar_em bios
-        testar_em uefi -drive "if=pflash,unit=0,format=raw,readonly=on,file=$uefi"
+        testar_em bios $SUCESSO "O kernel continua de pé"
+        testar_em uefi $SUCESSO "O kernel continua de pé" \
+            -drive "if=pflash,unit=0,format=raw,readonly=on,file=$uefi"
+        # Com mais RAM, parte dela fica acima de 4 GiB e a janela física cresce.
+        testar_em muita-ram $SUCESSO "O kernel continua de pé" -m 5G
+        compilar --features teste-estouro
+        testar_em estouro $PANICO "falta dupla"
         ;;
     *) sed -n '2,6p' "$0" | cut -c3-; exit 1 ;;
 esac

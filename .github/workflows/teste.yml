@@ -18,5 +18,7 @@ jobs:
         working-directory: kernel
       - run: cargo clippy --release -- -D warnings
         working-directory: kernel
+      - run: cargo build # a versão de depuração também precisa compilar
+        working-directory: kernel
       - run: ./programas/montar.sh
       - run: ./xerem.sh testar

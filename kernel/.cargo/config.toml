@@ -6,4 +6,7 @@ rustflags = [
   # O kernel tem endereço fixo (ver linker.ld), então não precisa ser relocável.
   "-C", "relocation-model=static",
   "-C", "link-arg=-Tlinker.ld",
+  # Seção que o linker.ld não cita é erro. Sem isto, ela iria parar depois de
+  # `dados_fim`, e o kernel a deixaria fora das próprias tabelas de páginas.
+  "-C", "link-arg=--orphan-handling=error",
 ]

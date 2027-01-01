@@ -2,6 +2,8 @@
 
 **No fim deste grão**, um kernel seu assume a máquina e escreve três linhas. São menos de 200 linhas de Rust, sem nenhuma dependência.
 
+> O código desta lição está na tag `grao-01`: rode `git checkout grao-01` antes de começar.
+
 ## O problema
 
 Um programa comum nasce em um mundo pronto: alguém já o pôs na memória, criou uma pilha e oferece um `print`. O kernel não tem nada disso. Antes de imprimir, é preciso responder a três perguntas:
