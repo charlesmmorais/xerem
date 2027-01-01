@@ -44,7 +44,7 @@ O kernel continua de pé. CPU parada.
 | 8 | Drivers no papel do IOKit | A fazer |
 | 9 | dyld e libSystem (extensão) | A fazer |
 
-Cada grão pronto tem uma tag. Para ver o código do tamanho que a lição descreve, use `git checkout grao-01`, `git checkout grao-02` e assim por diante.
+O código cresce a cada grão. No começo de cada lição há o commit com o código exatamente como ela o descreve.
 
 ## Como sabemos que é compatível
 

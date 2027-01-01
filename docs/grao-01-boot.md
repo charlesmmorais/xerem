@@ -2,7 +2,7 @@
 
 **No fim deste grão**, um kernel seu assume a máquina e escreve três linhas. São menos de 200 linhas de Rust, sem nenhuma dependência.
 
-> O código desta lição está na tag `grao-01`: rode `git checkout grao-01` antes de começar.
+> O código mudou depois desta lição. Para vê-lo como ela descreve, rode `git checkout 0ce57c6` ou [abra no GitHub](https://github.com/charlesmmorais/xerem/tree/0ce57c6).
 
 ## O problema
 

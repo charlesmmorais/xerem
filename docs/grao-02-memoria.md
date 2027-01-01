@@ -2,7 +2,7 @@
 
 **No fim deste grão**, o kernel sabe quanta RAM existe, usa as próprias tabelas de páginas e sobrevive a um acesso inválido.
 
-> O código desta lição está na tag `grao-02`: rode `git checkout grao-02` antes de começar.
+> Para ver o código como esta lição descreve, rode `git checkout d8a981d` ou [abra no GitHub](https://github.com/charlesmmorais/xerem/tree/d8a981d).
 
 ## O problema
 
