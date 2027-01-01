@@ -1,0 +1,20 @@
+[package]
+name = "xerem"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Um XNU em grãos: kernel didático em Rust, compatível com XNU, para x86_64"
+publish = false
+
+# Sem dependências: tudo o que o kernel faz está neste repositório.
+[dependencies]
+
+[features]
+# Ligada só nos testes: o kernel encerra o QEMU com um código de resultado.
+teste = []
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

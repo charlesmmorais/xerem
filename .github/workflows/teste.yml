@@ -1,0 +1,21 @@
+name: Testes
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 xorriso ovmf
+      - run: cargo fmt --check
+        working-directory: kernel
+      - run: cargo clippy --release -- -D warnings
+        working-directory: kernel
+      - run: ./xerem.sh testar
