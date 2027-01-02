@@ -4,7 +4,7 @@
 
 Xerém é o milho quebrado em pedaços miúdos. Aqui, o que se quebra é o XNU, o kernel do macOS: cada grão é uma lição curta que termina em um kernel que funciona.
 
-> **Estado:** grão 5 de 9. Já há um shell. Os 23 programas de teste dão a mesma resposta que no XNU, mas cobrem só uma pequena parte dele. Ainda não há Mach IPC, disco, escrita em arquivos nem ponto flutuante.
+> **Estado:** grão 6 de 9. Há um shell, e tarefas trocam mensagens por portas Mach. Os 28 programas de teste dão a mesma resposta que no XNU, mas cobrem só uma pequena parte dele. Ainda não há disco, escrita em arquivos nem ponto flutuante.
 
 ## Rodar
 
@@ -40,7 +40,7 @@ xerem$ exit
 | 3 | [Tarefas, threads e escalonador](docs/grao-03-threads.md) | Pronto |
 | 4 | [Mach-O estático, `write` e `exit`](docs/grao-04-macho.md) | Pronto |
 | 5 | [`fork`, `execve`, `wait4`, arquivos e um shell](docs/grao-05-processos.md) | Pronto |
-| 6 | Portas, direitos e `mach_msg` | A fazer |
+| 6 | [Portas, direitos e `mach_msg`](docs/grao-06-portas.md) | Pronto |
 | 7 | Servidor bootstrap | A fazer |
 | 8 | Drivers no papel do IOKit | A fazer |
 | 9 | dyld e libSystem (extensão) | A fazer |
