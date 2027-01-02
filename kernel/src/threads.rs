@@ -27,6 +27,8 @@ pub enum Evento {
     Filho(Pid),
     /// Entrou ou saiu algo deste tubo, ou um dos lados fechou.
     Tubo(usize),
+    /// Chegou ou saiu uma mensagem desta porta, ou ela morreu.
+    Porta(u8),
     /// Há uma linha digitada.
     Teclado,
 }
@@ -36,6 +38,8 @@ enum Estado {
     /// Rodando ou querendo rodar.
     Pronta,
     Esperando(Evento),
+    /// O mesmo, mas desiste quando o relógio chegar a este tique.
+    EsperandoAte(Evento, u64),
     /// Acabou, mas a pilha só pode ser devolvida por outra thread.
     Terminada,
 }
@@ -187,12 +191,23 @@ pub fn escalonar() {
 
 /// Para a thread atual até que `pronto` seja verdade. Ela só confere de novo
 /// quando alguém anuncia o evento com `acordar`.
-pub fn esperar(evento: Evento, mut pronto: impl FnMut() -> bool) {
+pub fn esperar(evento: Evento, pronto: impl FnMut() -> bool) {
+    esperar_ate(evento, None, pronto);
+}
+
+/// Como `esperar`, mas também volta quando o relógio passa do prazo, esteja
+/// pronto ou não. Com um prazo que já passou, confere uma vez e não para.
+pub fn esperar_ate(evento: Evento, prazo: Option<u64>, mut pronto: impl FnMut() -> bool) {
     // Entre conferir e dormir não pode haver interrupção. Se o evento
     // acontecesse nesse intervalo, dormiríamos à espera de algo que já passou.
     cpu::sem_interrupcoes(|| {
         while !pronto() {
-            ESCALONADOR.usar(|e| e.atual().estado = Estado::Esperando(evento));
+            let estado = match prazo {
+                None => Estado::Esperando(evento),
+                Some(prazo) if crate::relogio::agora() >= prazo => break,
+                Some(prazo) => Estado::EsperandoAte(evento, prazo),
+            };
+            ESCALONADOR.usar(|e| e.atual().estado = estado);
             escalonar();
         }
     });
@@ -202,7 +217,14 @@ pub fn esperar(evento: Evento, mut pronto: impl FnMut() -> bool) {
 pub fn acordar(evento: Evento) {
     ESCALONADOR.usar(|e| {
         for thread in e.threads.iter_mut().flatten() {
-            if thread.estado == Estado::Esperando(evento) {
+            let e_este = match thread.estado {
+                Estado::Esperando(esperado) => esperado == evento,
+                Estado::EsperandoAte(esperado, prazo) => {
+                    esperado == evento || Evento::Hora(prazo) == evento
+                }
+                Estado::Pronta | Estado::Terminada => false,
+            };
+            if e_este {
                 thread.estado = Estado::Pronta;
             }
         }

@@ -15,7 +15,7 @@ serial = pathlib.Path(sys.argv[1]).read_bytes().replace(b"\r\n", b"\n")
 obtido = [
     f"{nome.decode()} {fim.decode()} {hashlib.md5(saida).hexdigest()}"
     for nome, saida, fim in re.findall(
-        rb"^--- (\w+)\n(.*?)--- \1: ([^\n]*)\n", serial, re.S | re.M)]
+        rb"^--- ([\w-]+)\n(.*?)--- \1: ([^\n]*)\n", serial, re.S | re.M)]
 esperado = pathlib.Path(sys.argv[2]).read_text().splitlines()
 
 diferentes = sorted(set(obtido) ^ set(esperado))

@@ -7,6 +7,7 @@ use crate::argumentos::{self, Argumentos, copiar_texto};
 use crate::arquivos::{self, Erro};
 use crate::cpu;
 use crate::excecoes::{Quadro, copiar_para_o_usuario};
+use crate::mach;
 use crate::memoria::Virtual;
 use crate::processos::{self, Fim, com_descritores};
 
@@ -43,10 +44,17 @@ const SIGSYS: u8 = 12;
 const SIGPIPE: u8 = 13;
 
 fn atender(quadro: &mut Quadro) -> Result<Resposta, Erro> {
+    const CLASSE_MACH: u64 = 1;
     const CLASSE_BSD: u64 = 2;
     let (classe, numero) = (quadro.rax >> 24, quadro.rax & 0xff_ffff);
-    if classe != CLASSE_BSD {
-        processos::encerrar_atual(Fim::Sinal(SIGSYS));
+    match classe {
+        CLASSE_BSD => {}
+        // As do Mach só mexem em rax. Não há errno nem carry.
+        CLASSE_MACH if let Some(codigo) = mach::atender(numero, quadro) => {
+            quadro.rax = codigo as u64;
+            return Ok(Pronto);
+        }
+        _ => processos::encerrar_atual(Fim::Sinal(SIGSYS)),
     }
     let (a, b, c) = (quadro.rdi, quadro.rsi, quadro.rdx);
     match numero {

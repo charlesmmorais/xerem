@@ -8,7 +8,7 @@ use crate::memoria::tabelas::Permissao;
 use crate::memoria::{self, MAPA_DO_KERNEL, PAGINA, Virtual, fisica};
 use crate::processos::{self, Fim};
 use crate::tarefas::Tarefa;
-use crate::{limine, println, relogio, threads};
+use crate::{limine, portas, println, relogio, threads};
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -112,7 +112,7 @@ fn tarefas_isoladas() {
     }
 }
 
-/// Grãos 4 e 5: roda cada programa que veio com o kernel.
+/// Grãos 4 a 6: roda cada programa que veio com o kernel.
 ///
 /// As linhas que começam com `---` são para `programas/conferir.py`, que compara
 /// o que há entre elas com a resposta do XNU.
@@ -125,6 +125,7 @@ pub fn programas() {
             Err(erro) => println!("--- {nome}: não rodou: {erro:?}"),
         }
         assert_eq!(fisica::quantas_livres(), antes, "{nome} deixou memória para trás");
+        assert_eq!(portas::quantas_existem(), 0, "{nome} deixou portas para trás");
     }
 }
 
@@ -138,6 +139,7 @@ pub fn escassez() {
         let fim = rodar("economico", Descritores::sem_entrada());
         fisica::deixar_so(None);
         assert_eq!(fisica::quantas_livres(), antes, "perdeu memória com {paginas} páginas");
+        assert_eq!(portas::quantas_existem(), 0, "perdeu uma porta com {paginas} páginas");
         matches!(fim, Ok(Fim::Saiu(0)))
     });
     println!("Sem memória em {} pontos diferentes: nenhum derrubou o kernel", bastam.unwrap() - 1);

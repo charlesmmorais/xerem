@@ -144,6 +144,13 @@ impl Mapa {
         resultado
     }
 
+    /// Libera as páginas de um trecho da metade de baixo, e pula o que estiver
+    /// vago. As tabelas ficam, e servem para a próxima vez.
+    pub fn esvaziar(&mut self, inicio: u64, fim: u64) {
+        // SAFETY: a raiz é uma tabela de nível 4, e o mapa é nosso.
+        unsafe { esvaziar_entradas(self.raiz, 4, inicio, fim.min(LIMITE_DO_USUARIO)) };
+    }
+
     /// Libera as páginas da metade de baixo, as tabelas delas e a raiz.
     ///
     /// # Safety
@@ -250,6 +257,33 @@ unsafe fn liberar_entradas(tabela: Fisico, nivel: u32, quantas: usize) {
                 fisica::liberar(destino);
             }
         }
+    }
+}
+
+/// Libera as páginas entre `inicio` e `fim` que `tabela` alcança.
+///
+/// # Safety
+/// `tabela` precisa ser daquele nível, e as páginas, de quem chama.
+unsafe fn esvaziar_entradas(tabela: Fisico, nivel: u32, inicio: u64, fim: u64) {
+    let alcance = PAGINA << (9 * (nivel - 1)); // de cada entrada
+    let mut base = inicio;
+    while base < fim {
+        let proxima = (base / alcance + 1) * alcance;
+        let entrada = posicao(tabela, Virtual(base), nivel);
+        // SAFETY: `entrada` aponta para dentro da tabela. O resto é garantido
+        // por quem chama.
+        unsafe {
+            let valor = entrada.read();
+            let destino = Fisico(valor & ENDERECO);
+            if valor & PRESENTE != 0 && nivel > 1 {
+                esvaziar_entradas(destino, nivel - 1, base, fim.min(proxima));
+            } else if valor & PRESENTE != 0 {
+                entrada.write(0);
+                cpu::esquecer_traducao(base);
+                fisica::liberar(destino);
+            }
+        }
+        base = proxima;
     }
 }
 

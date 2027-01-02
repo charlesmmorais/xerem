@@ -22,4 +22,9 @@ De onde vem cada número ou formato que o kernel não inventou. Anotamos valores
 | Números de erro | `arquivos.rs` | `bsd/sys/errno.h`, do XNU |
 | Respostas de `fork`, status de `wait4` e opções | `processos.rs`, `programas/src/lib.rs` | `osfmk/i386/bsd_i386.c` e `bsd/sys/wait.h`, do XNU, conferidos no PureDarwin |
 | Ordem do `wait4`: primeiro o status, depois recolher o filho | `chamadas.rs` | Observada em `bsd/kern/kern_exit.c` e medida no PureDarwin |
+| Números das chamadas Mach e ordem dos argumentos | `mach.rs`, `programas/src/mach.rs` | `osfmk/kern/syscall_sw.c` e `osfmk/mach/mach_traps.h`, do XNU |
+| Formato das mensagens, modos, opções e códigos de erro | `mensagens.rs`, `nomes.rs` | `osfmk/mach/message.h`, `osfmk/mach/port.h` e `osfmk/mach/kern_return.h`, do XNU, conferidos no PureDarwin |
+| Limite de 5 mensagens por fila e aviso de número 71 | `portas.rs`, `mensagens.rs` | `osfmk/mach/port.h` e `osfmk/mach/notify.h`, do XNU, e medidos no PureDarwin |
+| Mensagens 3409 e 3410, para ler e trocar a porta de bootstrap | `mach.rs`, `programas/src/mach.rs` | Contadas em `osfmk/mach/task.defs`, do XNU, e confirmadas no PureDarwin |
+| O que acontece com os direitos quando uma mensagem falha | `mensagens.rs` | Medido no PureDarwin e entendido em `osfmk/ipc/ipc_kmsg.c` |
 | Resultados esperados | `programas/esperado.txt` | Medidos no PureDarwin 2026.12 (`xnu-12377.121.6`, x86_64) |

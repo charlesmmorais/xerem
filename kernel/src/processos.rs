@@ -7,8 +7,10 @@ use crate::argumentos::Argumentos;
 use crate::arquivos::{self, Descritores};
 use crate::cpu;
 use crate::excecoes::{self, Quadro};
+use crate::mach::Portas;
 use crate::macho;
 use crate::memoria::tabelas;
+use crate::portas::Direito;
 use crate::tarefas::Tarefa;
 use crate::threads::{self, Aguardada, Evento};
 use crate::unico::Unico;
@@ -158,6 +160,23 @@ pub fn com_descritores<R>(acao: impl FnOnce(&mut Descritores) -> R) -> R {
     com_atual(|p| acao(&mut p.descritores))
 }
 
+pub fn com_tarefa<R>(acao: impl FnOnce(&mut Tarefa) -> R) -> R {
+    com_atual(|p| acao(&mut p.tarefa))
+}
+
+/// As portas da tarefa atual.
+pub fn com_portas<R>(acao: impl FnOnce(&mut Portas) -> R) -> R {
+    com_tarefa(|t| acao(t.portas()))
+}
+
+/// As portas da tarefa que esta porta representa. `None` se ela já terminou.
+pub fn com_portas_de<R>(porta: &Direito, acao: impl FnOnce(&mut Portas) -> R) -> Option<R> {
+    LISTA.usar(|lista| {
+        let mut portas = lista.iter_mut().filter(|p| p.fim.is_none()).map(|p| p.tarefa.portas());
+        portas.find(|p| p.representadas_por(porta)).map(acao)
+    })
+}
+
 /// Inicia um programa em nome do kernel e espera que ele termine, junto com
 /// todos os que deixar órfãos.
 pub fn executar(caminho: &str, descritores: Descritores) -> Result<Fim, Erro> {
@@ -196,7 +215,8 @@ pub fn duplicar(quadro: &Quadro) -> Result<Pid, Erro> {
 /// `execve`: troca o programa do processo atual. O número, o pai e os arquivos
 /// abertos continuam os mesmos. Em caso de erro, nada muda.
 pub fn trocar(caminho: &str, argumentos: &Argumentos) -> Result<Quadro, Erro> {
-    let (nova, inicio) = carregar(caminho, argumentos)?;
+    let (mut nova, inicio) = carregar(caminho, argumentos)?;
+    com_tarefa(|velha| nova.herdar(velha));
     // Deste ponto em diante não há como falhar. Entre trocar a tarefa na lista
     // e na thread, ninguém pode procurar o processo atual.
     let velha = cpu::sem_interrupcoes(|| {
@@ -215,7 +235,7 @@ pub fn encerrar_atual(fim: Fim) -> ! {
     // Fechar um tubo pode acordar outra thread, mas não troca de thread.
     drop(com_descritores(core::mem::take));
 
-    let pai = cpu::sem_interrupcoes(|| {
+    let (pai, portas) = cpu::sem_interrupcoes(|| {
         let (pid, pai) = com_atual(|p| (p.pid, p.pai));
         LISTA.usar(|lista| {
             for processo in lista.iter_mut() {
@@ -224,9 +244,14 @@ pub fn encerrar_atual(fim: Fim) -> ! {
                 }
             }
         });
-        com_atual(|p| p.fim = Some(fim));
-        pai
+        // As portas saem da lista agora, mas morrem depois: isso pode levar tempo.
+        let portas = com_atual(|p| {
+            p.fim = Some(fim);
+            p.tarefa.fechar_portas()
+        });
+        (pai, portas)
     });
+    drop(portas);
     threads::acordar(Evento::Filho(pai));
     threads::acordar(Evento::Filho(KERNEL)); // pode ter herdado um zumbi
     threads::terminar()

@@ -11,6 +11,7 @@ Executáveis Mach-O estáticos que precisam dar o mesmo resultado no XNU e no Xe
 | `ponteiro` | endereço que não existe | sai com 14 (EFAULT) |
 | `espia` | pedir ao kernel que mostre a própria memória | sai com 14 (EFAULT) |
 | `desconhecida` | chamada que não existe | sinal 12 (SIGSYS) |
+| `desconhecida-mach` | o mesmo, na classe Mach | sinal 12 (SIGSYS) |
 | `nulo` | ler o endereço zero | sinal 11 (SIGSEGV) |
 | `codigo` | escrever no próprio código | sinal 10 (SIGBUS) |
 | `kernel` | ler a memória do kernel | sinal 11 (SIGSEGV) |
@@ -23,7 +24,11 @@ Os de cima são em assembly e testam uma coisa só. Os de baixo são em Rust, em
 | `sh`, `echo`, `cat` | um shell mínimo e dois utilitários |
 | `filhos` | `fork` e `wait4`: cópia da memória, status, erros |
 | `multidao` | vinte cópias de um processo grande, cada uma com as suas mudanças |
-| `limites` | chega ao máximo de tubos e de processos e confere que tudo volta ao normal |
+| `portas` | nomes, direitos e quantas vezes temos cada um |
+| `mensagens` | `mach_msg` de uma tarefa para ela mesma: filas, prazos, erros, portas no corpo |
+| `conversa` | duas tarefas que se falam, e uma que morre sem responder |
+| `paginas` | `mach_vm_allocate` e `mach_vm_deallocate` |
+| `limites` | chega ao máximo de tubos, de portas e de processos e confere que tudo volta ao normal |
 | `troca` | `execve`: argumentos, programa que não existe, endereços ruins |
 | `arquivo` | `open`, `read`, `lseek`, `dup2` e `close` |
 | `tubo` | `pipe`: espera dos dois lados, fim da entrada, SIGPIPE |

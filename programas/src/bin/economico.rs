@@ -6,15 +6,18 @@
 #![no_main]
 
 use core::ptr::null;
+use programas::mach::{direito::*, modo::*, *};
 use programas::{Argumentos, Errno, Lado, QUALQUER, close, execve, fork, pipe, sair, wait4};
 
 programas::principal!(principal);
 
 fn principal(_: Argumentos) -> u8 {
-    tentar().is_err() as u8
+    // As portas vêm primeiro porque gastam menos: depois dos processos, já
+    // haveria memória para elas.
+    (portas().is_err() || processos().is_err()) as u8
 }
 
-fn tentar() -> Result<(), Errno> {
+fn processos() -> Result<(), Errno> {
     let (leitura, escrita) = pipe()?;
     if let Lado::Filho = fork()? {
         let cat = c"/xerem/cat".as_ptr();
@@ -26,4 +29,36 @@ fn tentar() -> Result<(), Errno> {
     close(leitura)?;
     close(escrita)?;
     if status.codigo() == Some(0) { Ok(()) } else { Err(Errno(0)) }
+}
+
+/// Uma mensagem que leva uma porta. O começo serve também para recebê-la.
+#[derive(Default)]
+#[repr(C)]
+struct Pacote {
+    cabecalho: Cabecalho,
+    quantas: u32,
+    porta: PortaNoCorpo,
+    rabicho: [u32; 2],
+}
+
+// SAFETY: só tem números.
+unsafe impl Mensagem for Pacote {}
+
+fn portas() -> Result<(), Codigo> {
+    let certo = |codigo| if codigo == OK { Ok(()) } else { Err(codigo) };
+    let porta = port_allocate(RECEBER)?;
+    certo(bootstrap::trocar(porta, MAKE_SEND))?;
+    let achada = bootstrap::ler()?;
+
+    let mut pacote = Pacote { quantas: 1, ..Default::default() };
+    pacote.cabecalho.bits = COMPLEXA | bits(COPY_SEND, MAKE_SEND_ONCE);
+    pacote.cabecalho.remota = achada;
+    pacote.cabecalho.local = porta;
+    pacote.porta = PortaNoCorpo::nova(porta, MAKE_SEND_ONCE);
+    certo(enviar(&mut pacote))?;
+    certo(receber(porta, &mut pacote))?;
+
+    let memoria = vm_allocate(0, 3 * 4096, EM_QUALQUER_LUGAR)?;
+    // SAFETY: a memória acabou de chegar, e ninguém mais a conhece.
+    certo(unsafe { vm_deallocate(memoria, 3 * 4096) })
 }

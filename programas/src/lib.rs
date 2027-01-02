@@ -5,6 +5,8 @@
 
 #![no_std]
 
+pub mod mach;
+
 use core::arch::{asm, global_asm};
 use core::ffi::{CStr, c_char};
 use core::fmt;

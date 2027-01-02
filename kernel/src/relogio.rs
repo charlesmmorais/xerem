@@ -86,6 +86,15 @@ pub fn agora() -> u64 {
     TIQUES.load(Ordering::Relaxed)
 }
 
+/// O primeiro tique em que já terão passado `ms` milissegundos.
+pub fn daqui_a(ms: u32) -> u64 {
+    if ms == 0 {
+        return agora();
+    }
+    // Um tique a mais, porque o atual já pode estar no fim.
+    agora() + (ms as u64 * TIQUES_POR_SEGUNDO as u64).div_ceil(1000) + 1
+}
+
 /// Chamada a cada interrupção do relógio, com as interrupções desligadas.
 pub fn tique() {
     let agora = TIQUES.fetch_add(1, Ordering::Relaxed) + 1;

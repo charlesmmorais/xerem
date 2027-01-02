@@ -5,6 +5,7 @@
 #![no_std]
 #![no_main]
 
+use programas::mach::{direito::RECEBER, port_allocate, port_mod_refs};
 use programas::{Argumentos, Errno, Lado, QUALQUER, close, fork, pipe, println, read, sair, wait4};
 
 programas::principal!(principal);
@@ -24,6 +25,11 @@ fn principal(_: Argumentos) -> u8 {
     encher_de_filhos(|| while pipe().is_ok() {});
     println!("depois da disputa: {}", primeira == encher_de_filhos(|| {}));
     println!("tubos de novo: {:?}", pipe());
+
+    let primeira = encher_de_portas();
+    println!("portas: o mesmo limite duas vezes: {}", primeira == encher_de_portas());
+    encher_de_filhos(|| _ = encher_de_portas());
+    println!("depois da disputa: {}", primeira == encher_de_portas());
     0
 }
 
@@ -35,6 +41,20 @@ fn encher_de_tubos() -> usize {
     }
     (3..=abertos).for_each(|fd| _ = close(fd));
     abertos as usize
+}
+
+/// Cria portas, até um número que todo kernel deveria aguentar, e as encerra.
+fn encher_de_portas() -> usize {
+    let mut portas = [0; 400];
+    let mut criadas = 0;
+    while criadas < portas.len()
+        && let Ok(porta) = port_allocate(RECEBER)
+    {
+        portas[criadas] = porta;
+        criadas += 1;
+    }
+    portas[..criadas].iter().for_each(|&porta| _ = port_mod_refs(porta, RECEBER, -1));
+    criadas
 }
 
 /// Cria filhos até `MUITOS` ou até o kernel recusar. Devolve quantos foram, e

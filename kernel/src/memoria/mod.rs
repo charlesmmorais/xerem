@@ -3,6 +3,7 @@
 //! `fisica` cuida das páginas de RAM. `tabelas` decide que endereço virtual
 //! leva a qual página. Este arquivo junta os dois e monta o mapa do kernel.
 
+pub mod caixa;
 pub mod fisica;
 pub mod tabelas;
 
