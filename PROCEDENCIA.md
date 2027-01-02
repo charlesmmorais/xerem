@@ -19,4 +19,6 @@ De onde vem cada número ou formato que o kernel não inventou. Anotamos valores
 | Seletores de usuário e limite dos endereços | `segmentos.rs`, `memoria/mod.rs` | `osfmk/i386/seg.h` e `osfmk/mach/i386/vm_param.h`, do XNU |
 | Sinal para cada exceção | `excecoes.rs` | Medido no PureDarwin nos casos testados; os demais, de `osfmk/i386/trap.c` e `bsd/uxkern/ux_exception.c` |
 | Instrução `syscall` e seus registradores | `cpu.rs`, `excecoes.rs` | Manual da AMD, volume 2 |
+| Números de erro | `arquivos.rs` | `bsd/sys/errno.h`, do XNU |
+| Respostas de `fork`, status de `wait4` e opções | `processos.rs`, `programas/src/lib.rs` | `osfmk/i386/bsd_i386.c` e `bsd/sys/wait.h`, do XNU, conferidos no PureDarwin |
 | Resultados esperados | `programas/esperado.txt` | Medidos no PureDarwin 2026.12 (`xnu-12377.121.6`, x86_64) |

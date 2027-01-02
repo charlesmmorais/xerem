@@ -1,4 +1,4 @@
-# Programas de teste
+# Programas
 
 Executáveis Mach-O estáticos que precisam dar o mesmo resultado no XNU e no Xerém. São eles que definem, na prática, o que "compatível" quer dizer aqui.
 
@@ -16,6 +16,17 @@ Executáveis Mach-O estáticos que precisam dar o mesmo resultado no XNU e no Xe
 | `kernel` | ler a memória do kernel | 139 (SIGSEGV) |
 | `privilegio` | executar uma instrução só do kernel | 139 (SIGSEGV) |
 
+Os de cima são em assembly e testam uma coisa só. Os de baixo são em Rust, em [`src/bin`](src/bin), sobre uma [biblioteca mínima](src/lib.rs) que faz as chamadas ao kernel sem a libSystem:
+
+| Programa | O que é |
+| --- | --- |
+| `sh`, `echo`, `cat` | um shell mínimo e dois utilitários |
+| `filhos` | `fork` e `wait4`: cópia da memória, status, erros |
+| `troca` | `execve`: argumentos, programa que não existe, endereços ruins |
+| `arquivo` | `open`, `read`, `lseek`, `dup2` e `close` |
+| `tubo` | `pipe`: espera dos dois lados, fim da entrada, SIGPIPE |
+| `roteiro` | dita comandos ao shell e mostra o que ele respondeu |
+
 ```sh
 ./programas/montar.sh     # gera os binários em build/programas
 ./programas/gabarito.sh   # roda no XNU de verdade e compara com esperado.txt
@@ -30,10 +41,12 @@ O gabarito usa o [PureDarwin 2026.12](https://puredarwin.org/handbook/release-no
 - **Não prova** que o macOS da Apple aceita o mesmo arquivo. Ele tem camadas de segurança que o PureDarwin não tem.
 - O PureDarwin faz pequenas mudanças no kernel. Comparamos o carregador e a entrada de syscalls com o original: as mudanças não tocam nas regras testadas aqui.
 
-## Um Mach-O mínimo
+## De ELF a Mach-O
 
-[`macho.py`](macho.py) escreve o arquivo inteiro, sem compilador da Apple. Bastam três comandos:
+Os montadores e compiladores do Linux produzem ELF. [`macho.py`](macho.py) converte para Mach-O, sem ferramentas da Apple. Bastam três tipos de comando:
 
 1. `__PAGEZERO` reserva os 4 GiB de baixo, para um ponteiro nulo falhar.
-2. `__TEXT` leva o arquivo para a memória, com permissão de ler e executar.
+2. Cada segmento leva um trecho do arquivo para a memória, com a sua permissão.
 3. `LC_UNIXTHREAD` diz por qual endereço começar.
+
+Depois do gabarito, o texto que cada programa escreveu no XNU fica em `build/gabarito/textos.txt`. O console do PureDarwin estraga os acentos ali; a comparação usa o md5, calculado antes disso.

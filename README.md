@@ -4,7 +4,7 @@
 
 Xerém é o milho quebrado em pedaços miúdos. Aqui, o que se quebra é o XNU, o kernel do macOS: cada grão é uma lição curta que termina em um kernel que funciona.
 
-> **Estado:** grão 4 de 9. O kernel roda programas Mach-O estáticos que usam `write` e `exit`, e responde como o XNU nos 11 testes. Ainda não há `fork`, arquivos nem Mach IPC.
+> **Estado:** grão 5 de 9. Já há um shell. Os 19 programas de teste dão a mesma resposta que no XNU, mas cobrem só uma pequena parte dele. Ainda não há Mach IPC, disco, escrita em arquivos nem ponto flutuante.
 
 ## Rodar
 
@@ -18,26 +18,17 @@ sudo apt install build-essential git qemu-system-x86 xorriso ovmf
 ./xerem.sh testar    # confere vários cenários e compara com o XNU
 ```
 
-Saída esperada (a memória livre e o número de trocas variam um pouco):
+O `rodar` faz as demonstrações de cada grão e abre um shell:
 
 ```
-Xerém 0.4.0 (grão 4)
-Memória livre: 253 MiB
-Escrever no código do kernel: recusado, a página não permite
-Ler 0xffffffffd0000000: recusado, não há página ali
-Ler 0xffffffffd0000000 depois de mapear: 0xca11ab1e
-Duas threads em 30 tiques: 30 trocas, nenhuma pedida por elas
-Tarefa 1: escreveu 1 em 0x400000 e leu 1
-Tarefa 2: escreveu 2 em 0x400000 e leu 2
-Tarefa 1: escreveu 1 em 0x400000 e leu 1
-Tarefa 2: escreveu 2 em 0x400000 e leu 2
-Threads e tarefas encerradas: nenhuma página perdida
-...
---- ola
+xerem$ ola
 Olá de um Mach-O estático
---- ola: 7
-...
-O kernel continua de pé. CPU parada.
+[saiu com 7]
+xerem$ echo um dois | cat
+um dois
+xerem$ nulo
+[encerrado pelo sinal 11]
+xerem$ exit
 ```
 
 ## Os grãos
@@ -48,7 +39,7 @@ O kernel continua de pé. CPU parada.
 | 2 | [Memória física e virtual](docs/grao-02-memoria.md) | Pronto |
 | 3 | [Tarefas, threads e escalonador](docs/grao-03-threads.md) | Pronto |
 | 4 | [Mach-O estático, `write` e `exit`](docs/grao-04-macho.md) | Pronto |
-| 5 | `fork`, `execve`, `wait4` e arquivos | A fazer |
+| 5 | [`fork`, `execve`, `wait4`, arquivos e um shell](docs/grao-05-processos.md) | Pronto |
 | 6 | Portas, direitos e `mach_msg` | A fazer |
 | 7 | Servidor bootstrap | A fazer |
 | 8 | Drivers no papel do IOKit | A fazer |
