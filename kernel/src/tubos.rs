@@ -4,6 +4,7 @@
 //! alguém escrever; quem escreve em um cheio, até alguém ler. É isso que
 //! acerta o passo de dois programas ligados por `|`.
 
+use crate::arquivos::Erro;
 use crate::memoria::{Fisico, PAGINA, fisica};
 use crate::threads::{self, Evento};
 use crate::unico::Unico;
@@ -28,8 +29,8 @@ pub struct Tubo(usize);
 
 pub struct SemLeitor;
 
-pub fn criar() -> Option<Tubo> {
-    let pagina = fisica::alocar()?;
+pub fn criar() -> Result<Tubo, Erro> {
+    let pagina = fisica::alocar().ok_or(Erro::SemMemoria)?;
     let tubo = TUBOS.usar(|tubos| {
         let vaga = tubos.iter().position(Option::is_none)?;
         tubos[vaga] =
@@ -40,7 +41,7 @@ pub fn criar() -> Option<Tubo> {
         // SAFETY: nenhum tubo ficou com a página.
         unsafe { fisica::liberar(pagina) };
     }
-    tubo
+    tubo.ok_or(Erro::SistemaCheio)
 }
 
 impl Tubo {

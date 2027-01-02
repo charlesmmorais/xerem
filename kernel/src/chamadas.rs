@@ -108,6 +108,9 @@ fn wait4(pid: i32, status: Virtual, opcoes: u64) -> Result<Resposta, Erro> {
     if status.0 != 0 {
         copiar_para_o_usuario(&fim.status().to_le_bytes(), status).map_err(|_| Erro::Endereco)?;
     }
+    // Só agora o filho some. Se o endereço fosse ruim, o pai poderia repetir o
+    // pedido sem perder a resposta, como no XNU.
+    processos::recolher(pid);
     Ok(Valor(pid as u64))
 }
 

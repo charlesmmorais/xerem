@@ -68,6 +68,7 @@ extern "C" fn continuar() -> ! {
     demonstracao::threads();
     demonstracao::programas();
     demonstracao::escassez();
+    demonstracao::economia();
     if !cfg!(feature = "teste") || cfg!(feature = "teste-shell") {
         demonstracao::shell();
     }

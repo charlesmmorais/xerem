@@ -4,7 +4,8 @@
 
 use core::hint::black_box;
 use programas::{
-    Argumentos, Lado, QUALQUER, SEM_ESPERAR, fork, getpid, getppid, println, sair, wait4,
+    Argumentos, Lado, QUALQUER, SEM_ESPERAR, close, fork, getpid, getppid, pipe, println, read,
+    sair, wait4, wait4_em,
 };
 
 programas::principal!(principal);
@@ -44,15 +45,27 @@ fn principal(_: Argumentos) -> u8 {
     let (_, status) = wait4(QUALQUER, 0).unwrap();
     println!("filho que altera o código: status {:#x}", status.0);
 
-    // Um filho que demora. Sem esperar, a resposta é zero.
+    // Um endereço ruim para o status. O resultado do filho se perde?
+    let filho = match fork().unwrap() {
+        Lado::Filho => sair(6),
+        Lado::Pai(pid) => pid,
+    };
+    // SAFETY: o endereço é inválido de propósito.
+    println!("status em lugar nenhum: {:?}", unsafe { wait4_em(filho, 0x10 as *mut u32) });
+    println!("pedindo de novo: {:?}", wait4(filho, 0).map(|(pid, s)| (pid == filho, s.0)));
+
+    // Um filho que só termina quando deixamos. Sem esperar, a resposta é zero.
+    let (leitura, escrita) = pipe().unwrap();
     let filho = match fork().unwrap() {
         Lado::Filho => {
-            (0..50_000_000u32).for_each(|i| _ = black_box(i));
+            close(escrita).unwrap();
+            read(leitura, &mut [0]).unwrap(); // dorme até o pai fechar o outro lado
             sair(0);
         }
         Lado::Pai(pid) => pid,
     };
     println!("sem esperar: {}", wait4(filho, SEM_ESPERAR).unwrap().0);
+    close(escrita).unwrap();
     println!("esperando: {}", wait4(filho, 0).unwrap().0 == filho);
 
     // Quem não é filho não pode ser esperado, nem que exista.

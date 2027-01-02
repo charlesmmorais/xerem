@@ -21,6 +21,7 @@ pub enum Erro {
     SemMemoria = 12,    // ENOMEM
     Endereco = 14,      // EFAULT
     Argumento = 22,     // EINVAL
+    SistemaCheio = 23,  // ENFILE
     AbertosDemais = 24, // EMFILE
     SemPosicao = 29,    // ESPIPE
     SoLeitura = 30,     // EROFS
@@ -59,7 +60,7 @@ pub struct Referencia(usize);
 impl Referencia {
     fn nova(objeto: Objeto) -> Result<Self, Erro> {
         ABERTOS.usar(|abertos| {
-            let vaga = abertos.iter().position(Option::is_none).ok_or(Erro::AbertosDemais)?;
+            let vaga = abertos.iter().position(Option::is_none).ok_or(Erro::SistemaCheio)?;
             abertos[vaga] = Some(Aberto { objeto, usos: 1 });
             Ok(Self(vaga))
         })
@@ -183,7 +184,7 @@ impl Descritores {
         if self.0.iter().filter(|d| d.is_none()).count() < 2 {
             return Err(Erro::AbertosDemais);
         }
-        let tubo = tubos::criar().ok_or(Erro::SemMemoria)?;
+        let tubo = tubos::criar()?;
         let leitura = Referencia::nova(Objeto::TuboLeitura(tubo)).inspect_err(|_| {
             tubo.fechar_leitura();
             tubo.fechar_escrita();

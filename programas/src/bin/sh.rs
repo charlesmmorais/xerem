@@ -4,7 +4,7 @@
 
 use core::ffi::c_char;
 use programas::{
-    Argumentos, Errno, Lado, QUALQUER, close, dup2, execve, fork, pipe, print, println, read, sair,
+    Argumentos, Errno, Lado, Ponta, QUALQUER, dup2, execve, fork, pipe, print, println, read, sair,
     wait4,
 };
 
@@ -69,45 +69,18 @@ fn numero(texto: &[u8]) -> u8 {
 
 /// Roda os programas da linha ao mesmo tempo, cada um ligado ao seguinte.
 fn executar(linha: &[u8]) -> Result<(), Errno> {
-    let mut entrada = None; // o lado de leitura do tubo anterior
-    let mut partes = linha.split(|&b| b == b'|').peekable();
-    let mut ultimo = 0;
-    while let Some(parte) = partes.next() {
-        let tubo = if partes.peek().is_some() { Some(pipe()?) } else { None };
-        match fork()? {
-            Lado::Filho => {
-                // Liga as pontas e fecha as sobras. Um lado de escrita esquecido
-                // aberto faria o leitor esperar para sempre.
-                if let Some(leitura) = entrada {
-                    dup2(leitura, 0)?;
-                    close(leitura)?;
-                }
-                if let Some((leitura, escrita)) = tubo {
-                    dup2(escrita, 1)?;
-                    close(escrita)?;
-                    close(leitura)?;
-                }
-                trocar_por(parte)
-            }
-            Lado::Pai(pid) => ultimo = pid,
-        }
-        if let Some(leitura) = entrada {
-            close(leitura)?;
-        }
-        entrada = None;
-        if let Some((leitura, escrita)) = tubo {
-            close(escrita)?;
-            entrada = Some(leitura);
-        }
-    }
+    // Mesmo que não dê para criar todos, os que nasceram precisam ser
+    // esperados. Eles terminam, porque as pontas dos tubos já foram fechadas.
+    let criados = criar_todos(linha);
+    let ultimo = criados.unwrap_or(0);
 
-    // Espera todos. Quem conta é o último da linha.
     let mut fim = None;
     while let Ok((pid, status)) = wait4(QUALQUER, 0) {
         if pid == ultimo {
-            fim = Some(status);
+            fim = Some(status); // quem conta é o último da linha
         }
     }
+    criados?;
     if let Some(status) = fim {
         match (status.codigo(), status.sinal()) {
             (Some(codigo), _) if codigo != 0 => println!("[saiu com {codigo}]"),
@@ -116,6 +89,44 @@ fn executar(linha: &[u8]) -> Result<(), Errno> {
         }
     }
     Ok(())
+}
+
+/// Cria um processo para cada parte da linha e devolve o número do último.
+///
+/// Uma `Ponta` se fecha quando deixa de existir. Assim, nenhum caminho de saída
+/// deixa um tubo aberto, o que faria alguém esperar para sempre.
+fn criar_todos(linha: &[u8]) -> Result<u64, Errno> {
+    let mut entrada = None; // o lado de leitura do tubo anterior
+    let mut partes = linha.split(|&b| b == b'|').peekable();
+    let mut ultimo = 0;
+    while let Some(parte) = partes.next() {
+        let (proxima, saida) = match partes.peek() {
+            Some(_) => pipe().map(|(l, e)| (Some(Ponta(l)), Some(Ponta(e))))?,
+            None => (None, None),
+        };
+        match fork()? {
+            Lado::Filho => {
+                drop(proxima);
+                ligar(entrada, 0);
+                ligar(saida, 1);
+                trocar_por(parte)
+            }
+            Lado::Pai(pid) => ultimo = pid,
+        }
+        entrada = proxima; // fecha a anterior; `saida` se fecha no fim da volta
+    }
+    Ok(ultimo)
+}
+
+/// No filho: faz da ponta de um tubo a entrada ou a saída padrão. Se não der,
+/// ele termina aqui: voltar seria ter dois shells lendo o mesmo teclado.
+fn ligar(ponta: Option<Ponta>, lugar: u64) {
+    if let Some(ponta) = ponta
+        && let Err(Errno(erro)) = dup2(ponta.0, lugar)
+    {
+        println!("sh: erro {erro}");
+        sair(126);
+    }
 }
 
 /// No filho: vira o programa pedido.

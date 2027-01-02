@@ -79,6 +79,14 @@ pub fn wait4(pid: u64, opcoes: u64) -> Result<(u64, Status), Errno> {
     Ok((pid, Status(status)))
 }
 
+/// `wait4` com um endereço qualquer para o status, para testar o kernel.
+///
+/// # Safety
+/// O kernel escreve 4 bytes ali, se puder.
+pub unsafe fn wait4_em(pid: u64, status: *mut u32) -> Result<u64, Errno> {
+    chamar(7, pid, status as u64, 0, 0).map(|r| r.0)
+}
+
 /// O código de saída fica no segundo byte; o sinal, nos 7 bits de baixo.
 #[derive(Clone, Copy)]
 pub struct Status(pub u32);
@@ -100,6 +108,15 @@ pub fn getpid() -> u64 {
 
 pub fn getppid() -> u64 {
     chamar(39, 0, 0, 0, 0).map_or(0, |r| r.0)
+}
+
+/// Um descritor que se fecha sozinho quando sai de cena, mesmo em caso de erro.
+pub struct Ponta(pub u64);
+
+impl Drop for Ponta {
+    fn drop(&mut self) {
+        _ = close(self.0);
+    }
 }
 
 /// Devolve (lado de leitura, lado de escrita).

@@ -143,6 +143,15 @@ pub fn escassez() {
     println!("Sem memória em {} pontos diferentes: nenhum derrubou o kernel", bastam.unwrap() - 1);
 }
 
+/// Vinte cópias de um processo de 3 MiB cabem em 8 MiB, porque a memória só é
+/// copiada onde alguém escreve.
+pub fn economia() {
+    fisica::deixar_so(Some(8 * 1024 * 1024 / PAGINA));
+    let fim = rodar("multidao", Descritores::sem_entrada());
+    fisica::deixar_so(None);
+    assert!(matches!(fim, Ok(Fim::Saiu(0))), "as cópias deveriam caber");
+}
+
 /// Um shell de verdade, com quem estiver no teclado.
 pub fn shell() {
     println!("\nDigite ajuda para ver o que dá para fazer.\n");

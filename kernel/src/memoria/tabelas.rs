@@ -12,6 +12,9 @@ const ESCRITA: u64 = 1 << 1;
 const USUARIO: u64 = 1 << 2;
 /// Não guardar cópias: em um dispositivo, cada leitura e escrita conta.
 const SEM_CACHE: u64 = 1 << 4;
+/// Este bit a CPU ignora, e é nosso: a página era de escrita, mas está dividida
+/// com outro processo. Quem tentar escrever ganha uma cópia só sua.
+const COPIAR_AO_ESCREVER: u64 = 1 << 9;
 const NAO_EXECUTA: u64 = 1 << 63;
 /// Os bits de uma entrada que guardam o endereço da página ou da tabela.
 const ENDERECO: u64 = 0x000f_ffff_ffff_f000;
@@ -130,13 +133,15 @@ impl Mapa {
         Ok(novo)
     }
 
-    /// Copia todas as páginas da metade de baixo de `outro`, com as permissões.
-    ///
-    /// O XNU deixa as páginas em comum e só copia uma quando alguém escreve
-    /// nela. Nós copiamos tudo de uma vez, que é mais simples e mais lento.
-    pub fn copiar_de(&mut self, outro: &Self) -> Result<(), Erro> {
-        // SAFETY: `raiz` é a tabela de nível 4 de um mapa que existe.
-        unsafe { copiar_entradas(outro.raiz, self.raiz, 4, METADE) }
+    /// Passa a dividir com `outro`, que é o mapa em uso, todas as páginas da
+    /// metade de baixo. Nenhuma é copiada agora; ver `separar`.
+    pub fn dividir_com(&mut self, outro: &Self) -> Result<(), Erro> {
+        // SAFETY: as duas raízes são tabelas de nível 4.
+        let resultado = unsafe { dividir_entradas(outro.raiz, self.raiz, 4, METADE) };
+        // `outro` também perdeu a permissão de escrever, e a CPU não sabe.
+        // SAFETY: é o mesmo mapa que já estava em uso.
+        unsafe { cpu::trocar_mapa(outro.raiz.0) };
+        resultado
     }
 
     /// Libera as páginas da metade de baixo, as tabelas delas e a raiz.
@@ -159,12 +164,13 @@ impl Mapa {
 const ENTRADAS: usize = 512;
 const METADE: usize = ENTRADAS / 2;
 
-/// Copia o que as primeiras `quantas` entradas de `de` alcançam para `para`,
-/// que está vazia. Se faltar memória, o que já foi copiado fica em `para`.
+/// Faz as primeiras `quantas` entradas de `para`, que está vazia, levarem às
+/// mesmas páginas que as de `de`. As tabelas são copiadas; as páginas, não. Se
+/// faltar memória, o que já foi feito fica em `para`.
 ///
 /// # Safety
 /// As duas precisam ser tabelas daquele nível.
-unsafe fn copiar_entradas(
+unsafe fn dividir_entradas(
     de: Fisico,
     para: Fisico,
     nivel: u32,
@@ -173,21 +179,58 @@ unsafe fn copiar_entradas(
     for indice in 0..quantas {
         // SAFETY: as tabelas têm 512 entradas. O resto é garantido por quem chama.
         unsafe {
-            let entrada = de.ponteiro::<u64>().add(indice).read();
+            let original = de.ponteiro::<u64>().add(indice);
+            let copia = para.ponteiro::<u64>().add(indice);
+            let mut entrada = original.read();
             if entrada & PRESENTE == 0 {
                 continue;
             }
-            let (velha, nova) =
-                (Fisico(entrada & ENDERECO), fisica::alocar().ok_or(Erro::SemMemoria)?);
-            para.ponteiro::<u64>().add(indice).write(nova.0 | entrada & !ENDERECO);
+            let destino = Fisico(entrada & ENDERECO);
             if nivel > 1 {
-                copiar_entradas(velha, nova, nivel - 1, ENTRADAS)?;
+                let tabela = fisica::alocar().ok_or(Erro::SemMemoria)?;
+                copia.write(tabela.0 | entrada & !ENDERECO);
+                dividir_entradas(destino, tabela, nivel - 1, ENTRADAS)?;
             } else {
-                velha.ponteiro::<u8>().copy_to_nonoverlapping(nova.ponteiro(), PAGINA as usize);
+                if entrada & ESCRITA != 0 {
+                    entrada = entrada & !ESCRITA | COPIAR_AO_ESCREVER;
+                    original.write(entrada);
+                }
+                fisica::dividir(destino);
+                copia.write(entrada);
             }
         }
     }
     Ok(())
+}
+
+/// Alguém tentou escrever em uma página protegida. Se ela só está assim por ser
+/// dividida, dá a este mapa uma cópia própria e devolve `true`. Se a proteção é
+/// de verdade, devolve `false`.
+pub fn separar(raiz: Fisico, endereco: Virtual) -> Result<bool, Erro> {
+    let mut mapa = Mapa { raiz };
+    let Some(entrada) = mapa.entrada(endereco, false) else { return Ok(false) };
+    // SAFETY: `entrada` aponta para dentro de uma tabela deste mapa.
+    let valor = unsafe { entrada.read() };
+    if valor & PRESENTE == 0 || valor & COPIAR_AO_ESCREVER == 0 {
+        return Ok(false);
+    }
+    let dividida = Fisico(valor & ENDERECO);
+    let bits = valor & !ENDERECO & !COPIAR_AO_ESCREVER | ESCRITA;
+    if fisica::tem_um_so_dono(dividida) {
+        // Os outros já têm as suas cópias ou terminaram. Não há o que copiar.
+        // SAFETY: a mesma entrada de antes.
+        unsafe { entrada.write(dividida.0 | bits) };
+    } else {
+        let nova = fisica::alocar().ok_or(Erro::SemMemoria)?;
+        // SAFETY: as duas páginas existem, e este mapa era um dos donos da velha.
+        unsafe {
+            dividida.ponteiro::<u8>().copy_to_nonoverlapping(nova.ponteiro(), PAGINA as usize);
+            entrada.write(nova.0 | bits);
+            fisica::liberar(dividida);
+        }
+    }
+    cpu::esquecer_traducao(endereco.0);
+    Ok(true)
 }
 
 /// Libera tudo o que as primeiras `quantas` entradas de `tabela` alcançam.

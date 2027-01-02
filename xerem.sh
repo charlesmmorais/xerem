@@ -97,6 +97,15 @@ testar_shell() {
         esperar 'xerem\$ ' $((antes + 2))
         printf 'cat\reste texto volta\r\004' # Ctrl+D encerra a entrada do cat
         esperar 'xerem\$ ' $((antes + 3))
+        # Mais programas do que o kernel aceita. O shell precisa se recuperar.
+        local i fila='echo nada'
+        for i in $(seq 25); do fila="$fila | cat"; done
+        for i in 4 5 6; do
+            printf '%s\r' "$fila"
+            esperar 'xerem\$ ' $((antes + i))
+        done
+        printf 'echo ainda aqui | cat\r'
+        esperar 'xerem\$ ' $((antes + 7))
         printf 'exit 5\r'
         esperar 'Fim do shell' 1 # mantém a serial aberta até o fim
     } | timeout 90 "${QEMU[@]}" -display none -serial stdio \
@@ -104,6 +113,8 @@ testar_shell() {
     tr -d '\r' < "$saida" > "$saida.limpa"
     if grep -aqx 'ola, teclado' "$saida.limpa" &&
         [ "$(grep -acx 'este texto volta' "$saida.limpa")" -eq 2 ] && # o eco e a cópia
+        [ "$(grep -ac '^sh: erro' "$saida.limpa")" -eq 3 ] &&
+        grep -aqx 'ainda aqui' "$saida.limpa" &&
         grep -aqx 'Fim do shell: saiu 5' "$saida.limpa"; then
         echo "ok     shell"
     else

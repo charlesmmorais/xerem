@@ -168,6 +168,7 @@ pub fn executar(caminho: &str, descritores: Descritores) -> Result<Fim, Erro> {
 
     let mut resultado = None;
     while let Ok(Some((qual, fim))) = esperar_filho(KERNEL, None, true) {
+        recolher(qual);
         if qual == pid {
             resultado = Some(fim);
         }
@@ -234,40 +235,44 @@ pub fn encerrar_atual(fim: Fim) -> ! {
 /// Não há filho como o pedido, nem vivo nem zumbi.
 pub struct SemFilhos;
 
-/// Espera um filho de `pai` terminar, retira-o da lista e diz como acabou.
-/// Sem `bloquear`, devolve `None` se nenhum terminou ainda.
+/// Espera um filho de `pai` terminar e diz como acabou. Ele continua na lista
+/// até alguém chamar `recolher`. Sem `bloquear`, devolve `None` se nenhum
+/// terminou ainda.
 pub fn esperar_filho(
     pai: Pid,
     qual: Option<Pid>,
     bloquear: bool,
 ) -> Result<Option<(Pid, Fim)>, SemFilhos> {
-    let serve = |p: &Processo| p.pai == pai && qual.is_none_or(|pid| p.pid == pid);
-    let mut achado = None;
+    let mut resposta = Err(SemFilhos);
     let mut procurar = || {
-        LISTA.usar(|lista| {
-            if !lista.iter_mut().any(|p| serve(p)) {
-                achado = Some(Err(SemFilhos));
-            }
-            for vaga in &mut lista.processos {
-                if let Some(zumbi) = vaga.take_if(|p| serve(p) && p.fim.is_some()) {
-                    achado = Some(Ok(zumbi));
-                    break;
-                }
-            }
+        resposta = LISTA.usar(|lista| {
+            let mut filhos =
+                lista.iter_mut().filter(|p| p.pai == pai && qual.is_none_or(|q| p.pid == q));
+            let mut algum = false;
+            let zumbi = filhos.find_map(|p| {
+                algum = true;
+                p.fim.map(|fim| (p.pid, fim))
+            });
+            if algum { Ok(zumbi) } else { Err(SemFilhos) }
         });
-        achado.is_some()
+        !matches!(resposta, Ok(None))
     };
     if bloquear {
         threads::esperar(Evento::Filho(pai), procurar);
     } else {
         procurar();
     }
+    resposta
+}
 
-    let Some(achado) = achado else { return Ok(None) };
-    let zumbi = achado?;
+/// Retira um zumbi da lista e devolve o que ele ainda ocupava.
+pub fn recolher(pid: Pid) {
+    let zumbi = LISTA.usar(|lista| {
+        let vaga = lista.processos.iter_mut().find_map(|p| p.take_if(|p| p.pid == pid));
+        vaga.expect("só o pai recolhe um filho, e uma vez")
+    });
     threads::esperar_fim(zumbi.thread.expect("todo processo na lista tem uma thread"));
     zumbi.tarefa.terminar();
-    Ok(Some((zumbi.pid, zumbi.fim.expect("só retiramos os que terminaram"))))
 }
 
 /// Põe um programa em uma tarefa nova e devolve o estado em que ele começa.

@@ -7,10 +7,10 @@
 //! as chamadas que os programas fazem ao kernel também.
 
 use crate::cpu::{self, RegistroDeTabela};
-use crate::memoria::{self, Virtual};
+use crate::memoria::{self, Virtual, tabelas::separar};
 use crate::segmentos;
 use crate::unico::Unico;
-use crate::{chamadas, processos, relogio};
+use crate::{chamadas, processos, relogio, threads};
 use core::arch::global_asm;
 use core::fmt;
 use core::mem::size_of;
@@ -272,6 +272,28 @@ extern "C" fn tratar(quadro: &mut Quadro) {
         relogio::INTERRUPCAO_FALSA => return,
         CHAMADA => return chamadas::tratar(quadro),
         _ => {}
+    }
+
+    // Escrever em uma página dividida não é erro de ninguém: damos uma cópia e
+    // repetimos a instrução. Vale também para o kernel, quando ele escreve na
+    // memória de um programa.
+    const ESCREVEU_ONDE_NAO_PODE: u64 = 0b11;
+    let endereco = Virtual(cpu::endereco_da_falta());
+    if quadro.numero == FALTA_DE_PAGINA as u64
+        && quadro.codigo & ESCREVEU_ONDE_NAO_PODE == ESCREVEU_ONDE_NAO_PODE
+        && endereco.0 < memoria::LIMITE_DO_USUARIO
+    {
+        match separar(threads::raiz_atual(), endereco) {
+            Ok(true) => return,
+            Ok(false) => {}
+            // Não há como explicar a um programa que faltou memória no meio de
+            // uma instrução qualquer. Se foi o kernel, a chamada devolve um erro.
+            Err(_) if quadro.e_de_programa() => {
+                const SIGKILL: u8 = 9;
+                processos::encerrar_atual(processos::Fim::Sinal(SIGKILL))
+            }
+            Err(_) => {}
+        }
     }
 
     if quadro.e_de_programa()
