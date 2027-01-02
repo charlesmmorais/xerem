@@ -4,12 +4,22 @@ Executáveis Mach-O estáticos que precisam dar o mesmo resultado no XNU e no Xe
 
 | Programa | O que confere | Resultado no XNU |
 | --- | --- | --- |
-| `ola.s` | `write` e `exit` | escreve "Olá de um Mach-O estático" e sai com 7 |
-| `erro.s` | como o kernel avisa um erro | não escreve nada e sai com 9 (EBADF) |
+| `ola` | `write` e `exit` | escreve "Olá de um Mach-O estático" e sai com 7 |
+| `argumentos` | a pilha que o kernel prepara | escreve o próprio caminho e sai com 1 |
+| `conta` | registradores intactos após muitas interrupções | sai com 0 |
+| `erro` | descritor que não existe | sai com 9 (EBADF) |
+| `ponteiro` | endereço que não existe | sai com 14 (EFAULT) |
+| `espia` | pedir ao kernel que mostre a própria memória | sai com 14 (EFAULT) |
+| `desconhecida` | chamada que não existe | 140 (SIGSYS) |
+| `nulo` | ler o endereço zero | 139 (SIGSEGV) |
+| `codigo` | escrever no próprio código | 138 (SIGBUS) |
+| `kernel` | ler a memória do kernel | 139 (SIGSEGV) |
+| `privilegio` | executar uma instrução só do kernel | 139 (SIGSEGV) |
 
 ```sh
 ./programas/montar.sh     # gera os binários em build/programas
 ./programas/gabarito.sh   # roda no XNU de verdade e compara com esperado.txt
+./xerem.sh testar         # roda no Xerém e compara com o mesmo arquivo
 ```
 
 O gabarito usa o [PureDarwin 2026.12](https://puredarwin.org/handbook/release-notes/2026.12.html), que traz um kernel compilado do `xnu-12377.121.6`, a nossa versão de referência. Cada linha de `esperado.txt` tem o nome do programa, o código de saída e o md5 do que ele escreveu.

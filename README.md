@@ -1,10 +1,10 @@
 # Xerém
 
-**Um XNU em grãos.** Kernel didático em Rust, para x86_64, que pretende rodar programas Mach-O simples sem recompilar.
+**Um XNU em grãos.** Kernel didático em Rust, para x86_64, que roda programas Mach-O simples sem recompilar.
 
 Xerém é o milho quebrado em pedaços miúdos. Aqui, o que se quebra é o XNU, o kernel do macOS: cada grão é uma lição curta que termina em um kernel que funciona.
 
-> **Estado:** grão 3 de 9. O kernel liga, assume a memória e reveza várias threads, em tarefas isoladas. Ele ainda não roda nenhum programa.
+> **Estado:** grão 4 de 9. O kernel roda programas Mach-O estáticos que usam `write` e `exit`, e responde como o XNU nos 11 testes. Ainda não há `fork`, arquivos nem Mach IPC.
 
 ## Rodar
 
@@ -15,13 +15,13 @@ sudo apt install build-essential git qemu-system-x86 xorriso ovmf
 # e o Rust, se ainda não tiver: https://rustup.rs
 
 ./xerem.sh rodar     # para sair: Ctrl+A, depois X
-./xerem.sh testar    # confere BIOS, UEFI, muita RAM e pilha estourada
+./xerem.sh testar    # confere vários cenários e compara com o XNU
 ```
 
 Saída esperada (a memória livre e o número de trocas variam um pouco):
 
 ```
-Xerém 0.3.0 (grão 3)
+Xerém 0.4.0 (grão 4)
 Memória livre: 253 MiB
 Escrever no código do kernel: recusado, a página não permite
 Ler 0xffffffffd0000000: recusado, não há página ali
@@ -32,6 +32,11 @@ Tarefa 2: escreveu 2 em 0x400000 e leu 2
 Tarefa 1: escreveu 1 em 0x400000 e leu 1
 Tarefa 2: escreveu 2 em 0x400000 e leu 2
 Threads e tarefas encerradas: nenhuma página perdida
+...
+--- ola
+Olá de um Mach-O estático
+--- ola: 7
+...
 O kernel continua de pé. CPU parada.
 ```
 
@@ -42,7 +47,7 @@ O kernel continua de pé. CPU parada.
 | 1 | [Boot e porta serial](docs/grao-01-boot.md) | Pronto |
 | 2 | [Memória física e virtual](docs/grao-02-memoria.md) | Pronto |
 | 3 | [Tarefas, threads e escalonador](docs/grao-03-threads.md) | Pronto |
-| 4 | Mach-O estático, `write` e `exit` | A fazer |
+| 4 | [Mach-O estático, `write` e `exit`](docs/grao-04-macho.md) | Pronto |
 | 5 | `fork`, `execve`, `wait4` e arquivos | A fazer |
 | 6 | Portas, direitos e `mach_msg` | A fazer |
 | 7 | Servidor bootstrap | A fazer |
@@ -53,7 +58,7 @@ O código cresce a cada grão. No começo de cada lição há o commit com o có
 
 ## Como sabemos que é compatível
 
-Os [programas de teste](programas/README.md) rodam primeiro no XNU de verdade, e a resposta dele vira o gabarito. Dois já passaram por lá e esperam o grão 4, quando o Xerém vai carregá-los.
+Os [programas de teste](programas/README.md) rodam primeiro no XNU de verdade, e a resposta dele vira o gabarito. Depois os mesmos arquivos rodam no Xerém, e o teste compara a saída e o código de cada um.
 
 ## Regras do projeto
 

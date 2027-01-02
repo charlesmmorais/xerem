@@ -13,6 +13,10 @@ De onde vem cada número ou formato que o kernel não inventou. Anotamos valores
 | Escala de prioridades (0 a 127, normal 31) | `threads.rs` | `osfmk/kern/sched.h`, do XNU |
 | Registradores do 16550 e endereço da COM1 | `serial.rs` | Documentação pública do chip 16550 e convenção do PC |
 | Porta `0xf4` e código de saída | `cpu.rs`, `xerem.sh` | Dispositivo `isa-debug-exit` do QEMU |
-| Formato Mach-O: cabeçalho, `LC_SEGMENT_64` e `LC_UNIXTHREAD` | `programas/macho.py` | Definições públicas em `EXTERNAL_HEADERS/mach-o/loader.h` e `osfmk/mach/i386/thread_status.h`, do XNU |
-| Números e convenção das syscalls BSD | `programas/*.s` | `bsd/kern/syscalls.master` e `osfmk/mach/i386/syscall_sw.h`, do XNU |
+| Formato Mach-O: cabeçalho, `LC_SEGMENT_64` e `LC_UNIXTHREAD` | `macho.rs`, `programas/macho.py` | Definições públicas em `EXTERNAL_HEADERS/mach-o/loader.h` e `osfmk/mach/i386/thread_status.h`, do XNU |
+| Números e convenção das syscalls BSD | `chamadas.rs`, `programas/*.s` | `bsd/kern/syscalls.master` e `osfmk/mach/i386/syscall_sw.h`, do XNU |
+| Formato da pilha inicial e endereço dela | `processos.rs` | Comentário em `bsd/kern/kern_exec.c` e constante em `osfmk/mach/i386/vm_param.h`, do XNU |
+| Seletores de usuário e limite dos endereços | `segmentos.rs`, `memoria/mod.rs` | `osfmk/i386/seg.h` e `osfmk/mach/i386/vm_param.h`, do XNU |
+| Sinal para cada exceção | `excecoes.rs` | Medido no PureDarwin nos casos testados; os demais, de `osfmk/i386/trap.c` e `bsd/uxkern/ux_exception.c` |
+| Instrução `syscall` e seus registradores | `cpu.rs`, `excecoes.rs` | Manual da AMD, volume 2 |
 | Resultados esperados | `programas/esperado.txt` | Medidos no PureDarwin 2026.12 (`xnu-12377.121.6`, x86_64) |
