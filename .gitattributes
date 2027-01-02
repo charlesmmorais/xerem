@@ -1,0 +1,3 @@
+# Fim de linha sempre como no Linux, mesmo em pastas do Windows: com o outro, os
+# scripts não rodam no WSL.
+* text=auto eol=lf
