@@ -50,15 +50,12 @@ pub unsafe fn usar_excecoes(registro: &RegistroDeTabela) {
     unsafe { asm!("lidt [{}]", in(reg) registro, options(readonly, nostack, preserves_flags)) };
 }
 
-/// Troca as tabelas de páginas e liga as duas proteções de que elas dependem.
-///
-/// # Safety
-/// O mapa novo precisa conter tudo o que o kernel está usando.
-pub unsafe fn usar_tabelas(raiz: u64) {
+/// Liga as duas proteções de que as nossas tabelas de páginas dependem.
+pub fn ligar_protecoes() {
     const EFER: u32 = 0xc000_0080;
     const PERMITE_NAO_EXECUTAR: u32 = 1 << 11;
     const PROTEGE_ATE_DO_KERNEL: u64 = 1 << 16;
-    // SAFETY: garantido por quem chama.
+    // SAFETY: só torna a CPU mais rigorosa; o kernel já segue as duas regras.
     unsafe {
         // Sem isto, o bit "não executa" das tabelas seria um erro.
         asm!("rdmsr", "or eax, {bit}", "wrmsr", bit = const PERMITE_NAO_EXECUTAR,
@@ -66,8 +63,55 @@ pub unsafe fn usar_tabelas(raiz: u64) {
         // Sem isto, o kernel poderia escrever em páginas só de leitura.
         asm!("mov {t}, cr0", "or {t}, {bit}", "mov cr0, {t}",
              t = out(reg) _, bit = in(reg) PROTEGE_ATE_DO_KERNEL, options(nostack));
-        asm!("mov cr3, {}", in(reg) raiz, options(nostack, preserves_flags));
     }
+}
+
+/// Passa a usar outras tabelas de páginas. A CPU esquece as traduções antigas.
+///
+/// # Safety
+/// O mapa novo precisa conter tudo o que o kernel está usando.
+pub unsafe fn trocar_mapa(raiz: u64) {
+    // SAFETY: garantido por quem chama.
+    unsafe { asm!("mov cr3, {}", in(reg) raiz, options(nostack, preserves_flags)) };
+}
+
+/// Roda `acao` com as interrupções desligadas e depois as deixa como estavam.
+pub fn sem_interrupcoes<R>(acao: impl FnOnce() -> R) -> R {
+    const LIGADAS: u64 = 1 << 9;
+    let estado: u64;
+    // SAFETY: desligar interrupções só adia o que chegaria agora.
+    unsafe { asm!("pushfq", "pop {}", "cli", out(reg) estado) };
+    let resultado = acao();
+    if estado & LIGADAS != 0 {
+        ligar_interrupcoes();
+    }
+    resultado
+}
+
+/// A partir daqui, o relógio pode interromper o que estiver rodando.
+pub fn ligar_interrupcoes() {
+    // SAFETY: a tabela de exceções está pronta desde o começo do kernel.
+    unsafe { asm!("sti", options(nostack)) };
+}
+
+pub fn dormir_ate_interrupcao() {
+    // SAFETY: a CPU só dorme; a próxima interrupção a acorda.
+    unsafe { asm!("hlt", options(nostack)) };
+}
+
+/// Endereço físico do APIC local, ou `None` se ele não atende pela memória.
+pub fn base_do_apic() -> Option<u64> {
+    const APIC_BASE: u32 = 0x1b;
+    const SO_POR_REGISTRADORES: u32 = 1 << 10; // modo x2APIC
+    const LIGADO: u32 = 1 << 11;
+    let (baixo, alto): (u32, u32);
+    // SAFETY: só lê um registrador, que existe em toda CPU de 64 bits.
+    unsafe {
+        asm!("rdmsr", in("ecx") APIC_BASE, out("eax") baixo, out("edx") alto,
+             options(nomem, nostack, preserves_flags));
+    }
+    (baixo & (LIGADO | SO_POR_REGISTRADORES) == LIGADO)
+        .then_some((alto as u64) << 32 | (baixo & 0xffff_f000) as u64)
 }
 
 /// Apaga a tradução de um endereço que a CPU tenha guardado (a TLB).

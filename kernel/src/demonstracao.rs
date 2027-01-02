@@ -1,0 +1,109 @@
+//! O que cada grão acrescentou, posto à prova a cada boot.
+//!
+//! Se algo aqui falhar, o kernel entra em pânico e os testes acusam.
+
+use crate::excecoes::{experimentar_escrita, experimentar_leitura};
+use crate::memoria::tabelas::Permissao;
+use crate::memoria::{self, MAPA_DO_KERNEL, Virtual, fisica};
+use crate::tarefas::Tarefa;
+use crate::{println, relogio, threads};
+use core::sync::atomic::{AtomicU64, Ordering};
+
+/// Grão 2: mapeia uma página, usa, desfaz e confere cada passo.
+pub fn memoria() {
+    let endereco = Virtual(0xffff_ffff_d000_0000); // longe de tudo o que usamos
+    let codigo = Virtual(crate::kmain as *const () as u64);
+
+    assert_eq!(experimentar_leitura(codigo), Ok(()));
+    let recusa = experimentar_escrita(codigo).expect_err("o código deveria ser protegido");
+    println!("Escrever no código do kernel: recusado, {recusa}");
+
+    let recusa = experimentar_leitura(endereco).expect_err("não deveria haver página ali");
+    println!("Ler {:#x}: recusado, {recusa}", endereco.0);
+
+    let pagina = fisica::alocar().expect("sem memória");
+    MAPA_DO_KERNEL.usar(|mapa| {
+        let mapa = mapa.as_mut().expect("o mapa do kernel já existe");
+        mapa.mapear(endereco, pagina, Permissao::Dados).expect("o endereço estava vago");
+    });
+    // SAFETY: a página é nossa e acabou de ser mapeada nesse endereço.
+    unsafe { (endereco.0 as *mut u64).write_volatile(0xca11ab1e) };
+    // SAFETY: a mesma página, agora vista pela janela física.
+    let lido = unsafe { pagina.ponteiro::<u64>().read_volatile() };
+    assert_eq!(lido, 0xca11ab1e, "os dois endereços deveriam levar à mesma página");
+    println!("Ler {:#x} depois de mapear: {lido:#x}", endereco.0);
+
+    let devolvida = MAPA_DO_KERNEL.usar(|mapa| mapa.as_mut()?.desmapear(endereco));
+    assert!(devolvida == Some(pagina));
+    assert!(experimentar_leitura(endereco).is_err(), "a CPU ainda lembra do mapa antigo");
+    // SAFETY: nenhum endereço leva mais a ela, a não ser a janela física.
+    unsafe { fisica::liberar(pagina) };
+}
+
+/// Grão 3: threads que se revezam e tarefas que não se enxergam.
+pub fn threads() {
+    revezamento();
+    tarefas_isoladas();
+
+    // Da segunda vez, todas as tabelas do kernel já existem. Se faltar uma
+    // página no fim, alguém não devolveu o que pegou.
+    let antes = fisica::quantas_livres();
+    tarefas_isoladas();
+    assert_eq!(fisica::quantas_livres(), antes, "alguma página se perdeu");
+    println!("Threads e tarefas encerradas: nenhuma página perdida");
+}
+
+const DURACAO: u64 = 30; // tiques
+
+/// Duas threads que só fazem contas e nunca pedem para parar.
+fn revezamento() {
+    static ULTIMA: AtomicU64 = AtomicU64::new(0);
+    static TROCAS: AtomicU64 = AtomicU64::new(0);
+
+    extern "C" fn contar(eu: u64) {
+        let fim = relogio::agora() + DURACAO;
+        while relogio::agora() < fim {
+            // Se a última a passar por aqui foi a outra, houve uma troca.
+            if ULTIMA.swap(eu, Ordering::Relaxed) != eu {
+                TROCAS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let kernel = memoria::raiz_do_kernel();
+    let a = threads::criar(kernel, threads::NORMAL, contar, 1);
+    let b = threads::criar(kernel, threads::NORMAL, contar, 2);
+    threads::esperar_fim(a);
+    threads::esperar_fim(b);
+
+    let trocas = TROCAS.load(Ordering::Relaxed);
+    println!("Duas threads em {DURACAO} tiques: {trocas} trocas, nenhuma pedida por elas");
+    assert!(trocas >= DURACAO / 2, "o relógio não está interrompendo as threads");
+}
+
+/// Duas tarefas usam o mesmo endereço, e cada uma só vê o que é seu.
+fn tarefas_isoladas() {
+    const ENDERECO: Virtual = Virtual(0x40_0000);
+
+    extern "C" fn escrever_e_conferir(valor: u64) {
+        let ponteiro = ENDERECO.0 as *mut u64;
+        // SAFETY: a tarefa desta thread tem uma página neste endereço.
+        unsafe { ponteiro.write_volatile(valor) };
+        threads::dormir(2); // tempo de sobra para a outra escrever também
+        // SAFETY: a mesma página.
+        let lido = unsafe { ponteiro.read_volatile() };
+        println!("Tarefa {valor}: escreveu {valor} em {:#x} e leu {lido}", ENDERECO.0);
+        assert_eq!(lido, valor, "uma tarefa enxergou a memória da outra");
+    }
+
+    let tarefas = [1, 2].map(|valor| {
+        let mut tarefa = Tarefa::nova().expect("sem memória");
+        tarefa.alocar(ENDERECO).expect("o endereço estava vago");
+        let raiz = tarefa.raiz();
+        (tarefa, threads::criar(raiz, threads::NORMAL, escrever_e_conferir, valor))
+    });
+    for (tarefa, thread) in tarefas {
+        threads::esperar_fim(thread);
+        tarefa.terminar();
+    }
+}

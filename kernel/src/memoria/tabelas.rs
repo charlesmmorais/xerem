@@ -9,6 +9,8 @@ use crate::cpu;
 
 const PRESENTE: u64 = 1 << 0;
 const ESCRITA: u64 = 1 << 1;
+/// Não guardar cópias: em um dispositivo, cada leitura e escrita conta.
+const SEM_CACHE: u64 = 1 << 4;
 const NAO_EXECUTA: u64 = 1 << 63;
 /// Os bits de uma entrada que guardam o endereço da página ou da tabela.
 const ENDERECO: u64 = 0x000f_ffff_ffff_f000;
@@ -20,6 +22,7 @@ pub enum Permissao {
     Leitura,
     Dados,
     Codigo,
+    Dispositivo,
 }
 
 impl Permissao {
@@ -28,6 +31,7 @@ impl Permissao {
             Self::Leitura => NAO_EXECUTA,
             Self::Dados => ESCRITA | NAO_EXECUTA,
             Self::Codigo => 0,
+            Self::Dispositivo => ESCRITA | SEM_CACHE | NAO_EXECUTA,
         }
     }
 }
@@ -107,13 +111,60 @@ impl Mapa {
         Some(posicao(tabela, virtual_, 1))
     }
 
-    /// Passa a usar este mapa.
+    /// Um mapa novo, vazio na metade de baixo e igual a este na de cima.
+    ///
+    /// Copiamos só a raiz. As tabelas dos outros níveis ficam em comum, e o que
+    /// o kernel mapear depois aparece em todos. A exceção seria uma entrada
+    /// nova na raiz, mas todas de que o kernel precisa já existem.
+    pub fn com_o_mesmo_kernel(&self) -> Result<Self, Erro> {
+        let novo = Self::novo()?;
+        for indice in METADE..ENTRADAS {
+            // SAFETY: as duas raízes são tabelas de 512 entradas, só nossas.
+            unsafe {
+                let entrada = self.raiz.ponteiro::<u64>().add(indice).read();
+                novo.raiz.ponteiro::<u64>().add(indice).write(entrada);
+            }
+        }
+        Ok(novo)
+    }
+
+    /// Libera as páginas da metade de baixo, as tabelas delas e a raiz.
     ///
     /// # Safety
-    /// O mapa precisa conter o código em execução, a pilha e todo dado em uso.
-    pub unsafe fn ativar(&self) {
-        // SAFETY: garantido por quem chama.
-        unsafe { cpu::usar_tabelas(self.raiz.0) };
+    /// O mapa não pode estar em uso, nem as páginas dele.
+    pub unsafe fn destruir(self) {
+        // SAFETY: garantido por quem chama. A metade de cima é do kernel.
+        unsafe {
+            liberar_entradas(self.raiz, 4, METADE);
+            fisica::liberar(self.raiz);
+        }
+    }
+
+    pub fn raiz(&self) -> Fisico {
+        self.raiz
+    }
+}
+
+const ENTRADAS: usize = 512;
+const METADE: usize = ENTRADAS / 2;
+
+/// Libera tudo o que as primeiras `quantas` entradas de `tabela` alcançam.
+///
+/// # Safety
+/// Nada disso pode estar em uso.
+unsafe fn liberar_entradas(tabela: Fisico, nivel: u32, quantas: usize) {
+    for indice in 0..quantas {
+        // SAFETY: `tabela` tem 512 entradas. O resto é garantido por quem chama.
+        unsafe {
+            let entrada = tabela.ponteiro::<u64>().add(indice).read();
+            if entrada & PRESENTE != 0 {
+                let destino = Fisico(entrada & ENDERECO);
+                if nivel > 1 {
+                    liberar_entradas(destino, nivel - 1, ENTRADAS);
+                }
+                fisica::liberar(destino);
+            }
+        }
     }
 }
 

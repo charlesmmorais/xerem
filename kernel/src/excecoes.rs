@@ -2,16 +2,19 @@
 //!
 //! Ela para o que estava fazendo, guarda onde estava e salta para um endereço
 //! que nós escolhemos. Sem isso, qualquer erro reinicia a máquina.
+//!
+//! Interrupções de dispositivos, como o relógio, chegam pelo mesmo caminho.
 
 use crate::cpu::{self, RegistroDeTabela};
 use crate::memoria::Virtual;
+use crate::relogio;
 use crate::segmentos;
 use crate::unico::Unico;
 use core::arch::global_asm;
 use core::fmt;
 use core::mem::size_of;
 
-const QUANTAS: usize = 32; // as que a própria CPU gera
+const QUANTAS: usize = 48; // 32 da própria CPU e 16 para dispositivos
 const FALTA_DUPLA: usize = 8;
 const FALTA_DE_PAGINA: usize = 14;
 
@@ -32,7 +35,7 @@ global_asm!(
     ".globl entradas_de_excecao", // visível para o Rust
     "entradas_de_excecao:",
     ".set n, 0",
-    ".rept 32",
+    ".rept {quantas}",
     "entrada %n",
     ".set n, n + 1",
     ".endr",
@@ -48,6 +51,7 @@ global_asm!(
     "add rsp, 16", // número e código de erro
     "iretq",
     tratar = sym tratar,
+    quantas = const QUANTAS,
 );
 
 /// O estado do programa interrompido, na ordem em que foi empilhado.
@@ -143,6 +147,14 @@ pub fn experimentar_escrita(endereco: Virtual) -> Result<(), Recusa> {
 }
 
 extern "C" fn tratar(quadro: &mut Quadro) {
+    match quadro.numero {
+        // Pode trocar de thread. Nesse caso, só volta aqui, e ao programa
+        // interrompido, quando esta thread for escolhida de novo.
+        relogio::INTERRUPCAO => return relogio::tique(),
+        relogio::INTERRUPCAO_FALSA => return,
+        _ => {}
+    }
+
     if quadro.numero == FALTA_DE_PAGINA as u64
         && let Some(destino) = recuperacao(quadro.rip)
     {

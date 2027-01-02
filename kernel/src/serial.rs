@@ -3,7 +3,8 @@
 //! O chip é um 16550. Ele aparece como oito portas de E/S seguidas.
 
 use crate::cpu::{escrever_porta, ler_porta};
-use core::fmt;
+use crate::unico::Unico;
+use core::fmt::{self, Write};
 
 const COM1: u16 = 0x3f8;
 
@@ -39,9 +40,9 @@ fn enviar(byte: u8) {
 }
 
 /// Com este tipo, o Rust nos dá `write!` e a formatação de graça.
-pub struct Serial;
+struct Serial;
 
-impl fmt::Write for Serial {
+impl Write for Serial {
     fn write_str(&mut self, texto: &str) -> fmt::Result {
         for byte in texto.bytes() {
             if byte == b'\n' {
@@ -53,11 +54,21 @@ impl fmt::Write for Serial {
     }
 }
 
+static SERIAL: Unico<Serial> = Unico::novo(Serial);
+
+/// Escreve uma linha inteira, sem que outra thread se meta no meio.
+pub fn imprimir(linha: fmt::Arguments) {
+    // Escrever na serial nunca falha; ver `write_str`.
+    SERIAL.usar(|serial| _ = writeln!(serial, "{linha}"));
+}
+
+/// Para o pânico: escreve mesmo que a serial esteja em uso, porque quem a
+/// usava não vai continuar.
+pub fn imprimir_a_forca(linha: fmt::Arguments) {
+    _ = writeln!(Serial, "{linha}");
+}
+
 #[macro_export]
 macro_rules! println {
-    ($($arg:tt)*) => {{
-        use core::fmt::Write;
-        // Escrever na serial nunca falha; ver `write_str`.
-        let _ = writeln!($crate::serial::Serial, $($arg)*);
-    }};
+    ($($arg:tt)*) => { $crate::serial::imprimir(format_args!($($arg)*)) };
 }

@@ -6,6 +6,7 @@
 pub mod fisica;
 pub mod tabelas;
 
+use crate::cpu;
 use crate::limine::{self, Regiao};
 use crate::unico::Unico;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +17,15 @@ pub const PAGINA: u64 = 4096;
 /// Topo da pilha do kernel, longe do resto dele (ver `linker.ld`).
 pub const PILHA_TOPO: Virtual = Virtual(0xffff_ffff_c000_0000);
 const PILHA_PAGINAS: u64 = 16;
+
+/// Pilhas das outras threads, logo acima. Cada uma ocupa a metade de cima do
+/// seu espaço; a de baixo fica sem mapear e serve de guarda.
+pub const PILHAS_DE_THREADS: usize = 16;
+const PILHA_DE_THREAD_PAGINAS: u64 = 4;
+const ESPACO_POR_PILHA: u64 = 2 * PILHA_DE_THREAD_PAGINAS * PAGINA;
+
+/// Onde mapeamos os registradores do APIC local (ver `relogio.rs`).
+pub const APIC: Virtual = Virtual(0xffff_ffff_e000_0000);
 
 /// Endereço na memória física. Não dá para usá-lo direto: a CPU só fala virtual.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,9 +67,10 @@ pub fn iniciar() {
     fisica::iniciar();
 
     let mapa = montar_mapa_do_kernel().expect("falta memória para as tabelas de páginas");
+    cpu::ligar_protecoes();
     // SAFETY: o mapa novo contém o código em execução, os dados, a pilha atual
     // (em memória do bootloader, que está na janela) e a janela física.
-    unsafe { mapa.ativar() };
+    unsafe { cpu::trocar_mapa(mapa.raiz().0) };
     MAPA_DO_KERNEL.usar(|m| *m = Some(mapa));
 }
 
@@ -98,6 +109,47 @@ fn montar_mapa_do_kernel() -> Result<Mapa, tabelas::Erro> {
     }
 
     Ok(mapa)
+}
+
+pub fn raiz_do_kernel() -> Fisico {
+    MAPA_DO_KERNEL.usar(|mapa| mapa.as_ref().expect("o mapa do kernel já existe").raiz())
+}
+
+/// Torna os registradores de um dispositivo visíveis em `virtual_`.
+pub fn mapear_dispositivo(virtual_: Virtual, fisico: Fisico) {
+    MAPA_DO_KERNEL.usar(|mapa| {
+        let mapa = mapa.as_mut().expect("o mapa do kernel já existe");
+        mapa.mapear(virtual_, fisico, Permissao::Dispositivo).expect("o endereço é reservado");
+    });
+}
+
+fn paginas_da_pilha(numero: usize) -> impl Iterator<Item = u64> {
+    let topo = PILHA_TOPO.0 + (numero as u64 + 1) * ESPACO_POR_PILHA;
+    paginas(topo - PILHA_DE_THREAD_PAGINAS * PAGINA, topo)
+}
+
+/// Mapeia a pilha da thread `numero` e devolve o topo dela.
+pub fn alocar_pilha(numero: usize) -> Result<Virtual, tabelas::Erro> {
+    MAPA_DO_KERNEL.usar(|mapa| {
+        let mapa = mapa.as_mut().expect("o mapa do kernel já existe");
+        for base in paginas_da_pilha(numero) {
+            let pagina = fisica::alocar().ok_or(tabelas::Erro::SemMemoria)?;
+            mapa.mapear(Virtual(base), pagina, Permissao::Dados)?;
+        }
+        Ok(Virtual(PILHA_TOPO.0 + (numero as u64 + 1) * ESPACO_POR_PILHA))
+    })
+}
+
+/// Desfaz `alocar_pilha`. A thread já precisa ter terminado.
+pub fn liberar_pilha(numero: usize) {
+    MAPA_DO_KERNEL.usar(|mapa| {
+        let mapa = mapa.as_mut().expect("o mapa do kernel já existe");
+        for base in paginas_da_pilha(numero) {
+            let pagina = mapa.desmapear(Virtual(base)).expect("a pilha estava mapeada");
+            // SAFETY: a thread terminou e a página não está mais mapeada.
+            unsafe { fisica::liberar(pagina) };
+        }
+    });
 }
 
 /// Endereço de cada página entre `inicio` e `fim`.
