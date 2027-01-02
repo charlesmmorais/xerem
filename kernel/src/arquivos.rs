@@ -98,6 +98,13 @@ const MAXIMO_DE_DESCRITORES: usize = 16;
 #[derive(Default)]
 pub struct Descritores([Option<Referencia>; MAXIMO_DE_DESCRITORES]);
 
+/// Fecha o que sobrar, seja qual for o motivo de a lista deixar de existir.
+impl Drop for Descritores {
+    fn drop(&mut self) {
+        self.0.iter_mut().filter_map(Option::take).for_each(Referencia::fechar);
+    }
+}
+
 impl Descritores {
     /// Entrada, saída e erros no terminal.
     pub fn com_terminal() -> Self {
@@ -121,10 +128,6 @@ impl Descritores {
     /// Para o filho de um `fork`.
     pub fn duplicar(&self) -> Self {
         Self(self.0.map(|d| d.map(Referencia::mais_um)))
-    }
-
-    pub fn fechar_todos(self) {
-        self.0.into_iter().flatten().for_each(Referencia::fechar);
     }
 
     pub fn achar(&self, numero: u64) -> Result<Referencia, Erro> {

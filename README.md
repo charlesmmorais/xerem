@@ -4,7 +4,7 @@
 
 Xerém é o milho quebrado em pedaços miúdos. Aqui, o que se quebra é o XNU, o kernel do macOS: cada grão é uma lição curta que termina em um kernel que funciona.
 
-> **Estado:** grão 5 de 9. Já há um shell. Os 19 programas de teste dão a mesma resposta que no XNU, mas cobrem só uma pequena parte dele. Ainda não há Mach IPC, disco, escrita em arquivos nem ponto flutuante.
+> **Estado:** grão 5 de 9. Já há um shell. Os 21 programas de teste dão a mesma resposta que no XNU, mas cobrem só uma pequena parte dele. Ainda não há Mach IPC, disco, escrita em arquivos nem ponto flutuante.
 
 ## Rodar
 

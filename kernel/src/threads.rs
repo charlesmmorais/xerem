@@ -5,7 +5,7 @@
 //! da outra. O resto deste arquivo decide para qual ir.
 
 use crate::cpu;
-use crate::memoria::{self, Fisico, Virtual};
+use crate::memoria::{self, Fisico, Virtual, tabelas::Erro};
 use crate::processos::Pid;
 use crate::segmentos;
 use crate::unico::Unico;
@@ -120,7 +120,8 @@ pub fn iniciar() {
             raiz,
         });
     });
-    _ = criar(raiz, OCIOSA, ociosa, 0); // nunca termina, então ninguém a espera
+    // Nunca termina, então ninguém a espera.
+    _ = criar(raiz, OCIOSA, ociosa, 0).expect("há memória de sobra no começo");
 }
 
 /// Roda quando ninguém mais quer: dorme até a próxima interrupção.
@@ -140,10 +141,10 @@ pub fn criar(
     prioridade: u8,
     funcao: extern "C" fn(u64),
     argumento: u64,
-) -> Aguardada {
+) -> Result<Aguardada, Erro> {
     ESCALONADOR.usar(|e| {
-        let vaga = e.threads.iter().position(Option::is_none).expect("threads demais");
-        let topo = memoria::alocar_pilha(vaga).expect("falta memória para a pilha");
+        let vaga = e.threads.iter().position(Option::is_none).ok_or(Erro::SemMemoria)?;
+        let topo = memoria::alocar_pilha(vaga)?;
 
         // O que `trocar_pilhas` vai tirar da pilha, na ordem.
         let (r15, r14, r13, r12) = (0, 0, argumento, funcao as usize as u64);
@@ -154,7 +155,7 @@ pub fn criar(
         unsafe { (pilha as *mut [u64; 7]).write(guardados) };
 
         e.threads[vaga] = Some(Thread { estado: Estado::Pronta, prioridade, pilha, topo, raiz });
-        Aguardada(vaga)
+        Ok(Aguardada(vaga))
     })
 }
 

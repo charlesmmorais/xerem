@@ -69,6 +69,16 @@ Para saber se os testes servem, estragamos o kernel de propósito e vemos se ele
 
 O kernel estava certo, mas só por sorte continuaria assim. Acrescentamos ao programa [`filhos`](../programas/src/bin/filhos.rs) um filho que tenta alterar o próprio código e medimos a resposta no XNU.
 
+## Um defeito que passou
+
+Depois de publicar este grão, uma revisão apontou que o kernel ainda entrava em pânico quando faltava algum recurso. Era verdade. Se a memória bastasse para copiar o processo, mas não para a pilha da thread nova, um programa comum derrubava o sistema inteiro com um `fork`.
+
+Nossos testes esgotavam a memória, mas nunca naquele ponto exato. A correção veio com um teste que não depende de sorte: `escassez`, em [`demonstracao.rs`](../kernel/src/demonstracao.rs), roda o mesmo programa com uma página livre, depois duas, depois três, até ele conseguir terminar. A memória acaba em todos os pontos possíveis, e o kernel precisa sobreviver a cada um sem perder uma página.
+
+A mesma revisão notou que sair com 139 e ser encerrado pelo sinal 11 pareciam iguais no gabarito, porque um shell os mostra com o mesmo número. Agora o programa [`medir`](../programas/src/bin/medir.rs) pergunta direto ao `wait4`.
+
+O código com as duas correções está na versão atual, não no commit indicado no começo.
+
 ## No XNU
 
 Na [versão de referência](https://github.com/apple-oss-distributions/xnu/tree/xnu-12377.121.6):

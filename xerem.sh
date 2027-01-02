@@ -98,13 +98,13 @@ testar_shell() {
         printf 'cat\reste texto volta\r\004' # Ctrl+D encerra a entrada do cat
         esperar 'xerem\$ ' $((antes + 3))
         printf 'exit 5\r'
-        esperar 'O shell saiu' 1 # mantém a serial aberta até o fim
+        esperar 'Fim do shell' 1 # mantém a serial aberta até o fim
     } | timeout 90 "${QEMU[@]}" -display none -serial stdio \
         -device isa-debug-exit,iobase=0xf4,iosize=0x04 > "$saida" || codigo=$?
     tr -d '\r' < "$saida" > "$saida.limpa"
     if grep -aqx 'ola, teclado' "$saida.limpa" &&
         [ "$(grep -acx 'este texto volta' "$saida.limpa")" -eq 2 ] && # o eco e a cópia
-        grep -aqx 'O shell saiu com 5.' "$saida.limpa"; then
+        grep -aqx 'Fim do shell: saiu 5' "$saida.limpa"; then
         echo "ok     shell"
     else
         echo "FALHOU shell (código $codigo); saída em $saida:"

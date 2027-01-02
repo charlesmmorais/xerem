@@ -12,9 +12,12 @@ struct Livres {
     /// Zero quer dizer "lista vazia". Por isso a página 0 nunca entra nela.
     primeira: Fisico,
     quantidade: u64,
+    /// Páginas que fingimos não ter; ver `deixar_so`.
+    escondidas: u64,
 }
 
-static LIVRES: Unico<Livres> = Unico::novo(Livres { primeira: Fisico(0), quantidade: 0 });
+static LIVRES: Unico<Livres> =
+    Unico::novo(Livres { primeira: Fisico(0), quantidade: 0, escondidas: 0 });
 
 pub fn iniciar() {
     for regiao in limine::regioes().iter().filter(|r| r.tipo == Regiao::LIVRE) {
@@ -31,7 +34,7 @@ pub fn iniciar() {
 pub fn alocar() -> Option<Fisico> {
     let pagina = LIVRES.usar(|livres| {
         let pagina = livres.primeira;
-        if pagina == Fisico(0) {
+        if pagina == Fisico(0) || livres.quantidade <= livres.escondidas {
             return None;
         }
         // SAFETY: toda página da lista está livre e guarda o endereço da próxima.
@@ -60,4 +63,11 @@ pub unsafe fn liberar(pagina: Fisico) {
 
 pub fn quantas_livres() -> u64 {
     LIVRES.usar(|livres| livres.quantidade)
+}
+
+/// Para testes: age como se só restassem `quantas` páginas. `None` desfaz.
+pub fn deixar_so(quantas: Option<u64>) {
+    LIVRES.usar(|livres| {
+        livres.escondidas = quantas.map_or(0, |q| livres.quantidade.saturating_sub(q));
+    });
 }

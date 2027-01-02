@@ -146,8 +146,16 @@ pub fn alocar_pilha(numero: usize) -> Result<Virtual, tabelas::Erro> {
     MAPA_DO_KERNEL.usar(|mapa| {
         let mapa = mapa.as_mut().expect("o mapa do kernel já existe");
         for base in paginas_da_pilha(numero) {
-            let pagina = fisica::alocar().ok_or(tabelas::Erro::SemMemoria)?;
-            mapa.mapear(Virtual(base), pagina, Permissao::Dados)?;
+            let resultado = fisica::alocar().ok_or(tabelas::Erro::SemMemoria).and_then(|pagina| {
+                mapa.mapear(Virtual(base), pagina, Permissao::Dados).inspect_err(|_| {
+                    // SAFETY: a página não chegou a ser mapeada, então é só nossa.
+                    unsafe { fisica::liberar(pagina) };
+                })
+            });
+            if let Err(erro) = resultado {
+                desfazer_pilha(mapa, numero);
+                return Err(erro);
+            }
         }
         Ok(Virtual(PILHA_TOPO.0 + (numero as u64 + 1) * ESPACO_POR_PILHA))
     })
@@ -156,13 +164,16 @@ pub fn alocar_pilha(numero: usize) -> Result<Virtual, tabelas::Erro> {
 /// Desfaz `alocar_pilha`. A thread já precisa ter terminado.
 pub fn liberar_pilha(numero: usize) {
     MAPA_DO_KERNEL.usar(|mapa| {
-        let mapa = mapa.as_mut().expect("o mapa do kernel já existe");
-        for base in paginas_da_pilha(numero) {
-            let pagina = mapa.desmapear(Virtual(base)).expect("a pilha estava mapeada");
-            // SAFETY: a thread terminou e a página não está mais mapeada.
-            unsafe { fisica::liberar(pagina) };
-        }
+        desfazer_pilha(mapa.as_mut().expect("o mapa do kernel já existe"), numero);
     });
+}
+
+/// Devolve as páginas que a pilha tiver, mesmo que não sejam todas.
+fn desfazer_pilha(mapa: &mut Mapa, numero: usize) {
+    for pagina in paginas_da_pilha(numero).filter_map(|base| mapa.desmapear(Virtual(base))) {
+        // SAFETY: ninguém usa a pilha, e a página não está mais mapeada.
+        unsafe { fisica::liberar(pagina) };
+    }
 }
 
 /// Endereço de cada página entre `inicio` e `fim`.

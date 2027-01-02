@@ -12,6 +12,7 @@ use crate::memoria::tabelas;
 use crate::tarefas::Tarefa;
 use crate::threads::{self, Aguardada, Evento};
 use crate::unico::Unico;
+use core::fmt;
 
 pub type Pid = u32;
 
@@ -28,19 +29,20 @@ pub enum Fim {
 }
 
 impl Fim {
-    /// Um número só, do jeito que um shell mostra em `$?`.
-    pub fn codigo(self) -> u32 {
-        match self {
-            Self::Saiu(codigo) => codigo as u32,
-            Self::Sinal(sinal) => 128 + sinal as u32,
-        }
-    }
-
     /// O formato que `wait4` entrega ao pai.
     pub fn status(self) -> u32 {
         match self {
             Self::Saiu(codigo) => (codigo as u32) << 8,
             Self::Sinal(sinal) => sinal as u32,
+        }
+    }
+}
+
+impl fmt::Display for Fim {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Saiu(codigo) => write!(f, "saiu {codigo}"),
+            Self::Sinal(sinal) => write!(f, "sinal {sinal}"),
         }
     }
 }
@@ -97,21 +99,28 @@ impl Lista {
         self.processos.iter_mut().flatten()
     }
 
+    /// Dá um número ao processo novo e cria a thread dele. `inicio` recebe o
+    /// número e diz em que estado ele começa. Em caso de erro, nada fica.
     fn incluir(
         &mut self,
         pai: Pid,
         tarefa: Tarefa,
         descritores: Descritores,
         inicio: impl FnOnce(Pid) -> Quadro,
-    ) -> Pid {
+    ) -> Result<Pid, Erro> {
+        let vaga = self.processos.iter_mut().find(|p| p.is_none()).expect("quem chamou conferiu");
+        let thread = match threads::criar(tarefa.raiz(), threads::NORMAL, comecar, 0) {
+            Ok(thread) => Some(thread),
+            Err(erro) => {
+                tarefa.terminar();
+                return Err(erro.into());
+            }
+        };
         self.ultimo_pid += 1;
         let pid = self.ultimo_pid;
-        let raiz = tarefa.raiz();
-        let vaga = self.processos.iter_mut().find(|p| p.is_none()).expect("quem chamou conferiu");
-        let thread = threads::criar(raiz, threads::NORMAL, comecar, 0);
-        let (inicio, thread) = (inicio(pid), Some(thread));
+        let inicio = inicio(pid);
         *vaga = Some(Processo { pid, pai, tarefa, descritores, inicio, thread, fim: None });
-        pid
+        Ok(pid)
     }
 
     fn tem_vaga(&self) -> bool {
@@ -155,7 +164,7 @@ pub fn executar(caminho: &str, descritores: Descritores) -> Result<Fim, Erro> {
     let argumentos = Argumentos::do_kernel(caminho).ok_or(tabelas::Erro::SemMemoria)?;
     let (tarefa, inicio) = carregar(caminho, &argumentos)?;
     drop(argumentos);
-    let pid = LISTA.usar(|lista| lista.incluir(KERNEL, tarefa, descritores, |_| inicio));
+    let pid = LISTA.usar(|lista| lista.incluir(KERNEL, tarefa, descritores, |_| inicio))?;
 
     let mut resultado = None;
     while let Ok(Some((qual, fim))) = esperar_filho(KERNEL, None, true) {
@@ -179,7 +188,7 @@ pub fn duplicar(quadro: &Quadro) -> Result<Pid, Erro> {
         let (pid_do_pai, tarefa) = (pai.pid, pai.tarefa.duplicar()?);
         let descritores = pai.descritores.duplicar();
         // A única diferença entre os dois é o que `fork` responde.
-        Ok(lista.incluir(pid_do_pai, tarefa, descritores, |pid| quadro.respondendo(pid as u64, 1)))
+        lista.incluir(pid_do_pai, tarefa, descritores, |pid| quadro.respondendo(pid as u64, 1))
     })
 }
 
@@ -203,8 +212,7 @@ pub fn trocar(caminho: &str, argumentos: &Argumentos) -> Result<Quadro, Erro> {
 /// porque esta função ainda roda com as tabelas de páginas dele.
 pub fn encerrar_atual(fim: Fim) -> ! {
     // Fechar um tubo pode acordar outra thread, mas não troca de thread.
-    let descritores = com_descritores(core::mem::take);
-    descritores.fechar_todos();
+    drop(com_descritores(core::mem::take));
 
     let pai = cpu::sem_interrupcoes(|| {
         let (pid, pai) = com_atual(|p| (p.pid, p.pai));

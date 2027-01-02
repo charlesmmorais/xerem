@@ -28,8 +28,8 @@ cat > rodar.sh <<'FIM'
 exec >/dev/console 2>&1
 echo "XEREM sistema $(uname -v)"
 for p in /xerem/*; do
-  $p < /dev/null > /tmp/saida 2>&1
-  echo "XEREM resultado ${p:t} $? $(md5sum < /tmp/saida | cut -c1-32)"
+  /xerem/medir $p < /dev/null > /tmp/saida 2>&1 3> /tmp/fim
+  echo "XEREM resultado ${p:t} $(cat /tmp/fim) $(md5sum < /tmp/saida | cut -c1-32)"
   while IFS= read -r linha || [ -n "$linha" ]; do
     echo "XEREM texto ${p:t}: $linha"
   done < /tmp/saida

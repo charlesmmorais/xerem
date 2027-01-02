@@ -10,11 +10,11 @@ Executáveis Mach-O estáticos que precisam dar o mesmo resultado no XNU e no Xe
 | `erro` | descritor que não existe | sai com 9 (EBADF) |
 | `ponteiro` | endereço que não existe | sai com 14 (EFAULT) |
 | `espia` | pedir ao kernel que mostre a própria memória | sai com 14 (EFAULT) |
-| `desconhecida` | chamada que não existe | 140 (SIGSYS) |
-| `nulo` | ler o endereço zero | 139 (SIGSEGV) |
-| `codigo` | escrever no próprio código | 138 (SIGBUS) |
-| `kernel` | ler a memória do kernel | 139 (SIGSEGV) |
-| `privilegio` | executar uma instrução só do kernel | 139 (SIGSEGV) |
+| `desconhecida` | chamada que não existe | sinal 12 (SIGSYS) |
+| `nulo` | ler o endereço zero | sinal 11 (SIGSEGV) |
+| `codigo` | escrever no próprio código | sinal 10 (SIGBUS) |
+| `kernel` | ler a memória do kernel | sinal 11 (SIGSEGV) |
+| `privilegio` | executar uma instrução só do kernel | sinal 11 (SIGSEGV) |
 
 Os de cima são em assembly e testam uma coisa só. Os de baixo são em Rust, em [`src/bin`](src/bin), sobre uma [biblioteca mínima](src/lib.rs) que faz as chamadas ao kernel sem a libSystem:
 
@@ -26,6 +26,8 @@ Os de cima são em assembly e testam uma coisa só. Os de baixo são em Rust, em
 | `arquivo` | `open`, `read`, `lseek`, `dup2` e `close` |
 | `tubo` | `pipe`: espera dos dois lados, fim da entrada, SIGPIPE |
 | `roteiro` | dita comandos ao shell e mostra o que ele respondeu |
+| `medir` | roda outro programa e diz se ele saiu ou foi encerrado por um sinal |
+| `economico` | usa de tudo um pouco, para o kernel rodá-lo com a memória no fim |
 
 ```sh
 ./programas/montar.sh     # gera os binários em build/programas
@@ -33,7 +35,7 @@ Os de cima são em assembly e testam uma coisa só. Os de baixo são em Rust, em
 ./xerem.sh testar         # roda no Xerém e compara com o mesmo arquivo
 ```
 
-O gabarito usa o [PureDarwin 2026.12](https://puredarwin.org/handbook/release-notes/2026.12.html), que traz um kernel compilado do `xnu-12377.121.6`, a nossa versão de referência. Cada linha de `esperado.txt` tem o nome do programa, o código de saída e o md5 do que ele escreveu.
+O gabarito usa o [PureDarwin 2026.12](https://puredarwin.org/handbook/release-notes/2026.12.html), que traz um kernel compilado do `xnu-12377.121.6`, a nossa versão de referência. Cada linha de `esperado.txt` tem o nome do programa, como ele terminou e o md5 do que escreveu.
 
 ## O que isto prova, e o que não prova
 

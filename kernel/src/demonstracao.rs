@@ -74,8 +74,8 @@ fn revezamento() {
     }
 
     let kernel = memoria::raiz_do_kernel();
-    let a = threads::criar(kernel, threads::NORMAL, contar, 1);
-    let b = threads::criar(kernel, threads::NORMAL, contar, 2);
+    let a = threads::criar(kernel, threads::NORMAL, contar, 1).expect("sem memória");
+    let b = threads::criar(kernel, threads::NORMAL, contar, 2).expect("sem memória");
     threads::esperar_fim(a);
     threads::esperar_fim(b);
 
@@ -103,7 +103,8 @@ fn tarefas_isoladas() {
         let mut tarefa = Tarefa::nova().expect("sem memória");
         tarefa.alocar(ENDERECO, PAGINA, &[], Permissao::Dados).expect("o endereço estava vago");
         let raiz = tarefa.raiz();
-        (tarefa, threads::criar(raiz, threads::NORMAL, escrever_e_conferir, valor))
+        let thread = threads::criar(raiz, threads::NORMAL, escrever_e_conferir, valor);
+        (tarefa, thread.expect("sem memória"))
     });
     for (tarefa, thread) in tarefas {
         threads::esperar_fim(thread);
@@ -120,18 +121,33 @@ pub fn programas() {
         let antes = fisica::quantas_livres();
         println!("--- {nome}");
         match rodar(nome, Descritores::sem_entrada()) {
-            Ok(fim) => println!("--- {nome}: {}", fim.codigo()),
+            Ok(fim) => println!("--- {nome}: {fim}"),
             Err(erro) => println!("--- {nome}: não rodou: {erro:?}"),
         }
         assert_eq!(fisica::quantas_livres(), antes, "{nome} deixou memória para trás");
     }
 }
 
+/// Roda um programa com uma página livre, depois duas, e assim por diante, até
+/// haver o bastante. Cada rodada falha em um ponto diferente, e em nenhum deles
+/// o kernel pode cair ou perder memória.
+pub fn escassez() {
+    let antes = fisica::quantas_livres();
+    let bastam = (1..).find(|&paginas| {
+        fisica::deixar_so(Some(paginas));
+        let fim = rodar("economico", Descritores::sem_entrada());
+        fisica::deixar_so(None);
+        assert_eq!(fisica::quantas_livres(), antes, "perdeu memória com {paginas} páginas");
+        matches!(fim, Ok(Fim::Saiu(0)))
+    });
+    println!("Sem memória em {} pontos diferentes: nenhum derrubou o kernel", bastam.unwrap() - 1);
+}
+
 /// Um shell de verdade, com quem estiver no teclado.
 pub fn shell() {
     println!("\nDigite ajuda para ver o que dá para fazer.\n");
     match rodar("sh", Descritores::com_terminal()) {
-        Ok(fim) => println!("O shell saiu com {}.", fim.codigo()),
+        Ok(fim) => println!("Fim do shell: {fim}"),
         Err(erro) => println!("O shell não rodou: {erro:?}"),
     }
 }
