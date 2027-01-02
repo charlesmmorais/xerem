@@ -43,7 +43,7 @@ extern "C" fn kmain() -> ! {
         panic!("o Limine não aceita a revisão pedida do protocolo de boot");
     }
 
-    println!("Xerém {} (grão 5)", env!("CARGO_PKG_VERSION"));
+    println!("Xerém {} (grão 7)", env!("CARGO_PKG_VERSION"));
 
     // Primeiro as exceções: se a memória der errado, queremos saber por quê.
     segmentos::iniciar();

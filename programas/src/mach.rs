@@ -19,18 +19,18 @@ impl core::fmt::Debug for Codigo {
     }
 }
 
-fn chamar(numero: u64, a: [u64; 6]) -> u64 {
+fn chamar(numero: u64, a: [u64; 6], setimo: u64) -> u64 {
     const CLASSE_MACH: u64 = 1 << 24;
     let resposta;
     // SAFETY: o kernel só mexe na memória que os argumentos indicam, e as
-    // funções abaixo só passam memória válida. O `push` é o sétimo argumento de
-    // `mach_msg`, que sempre deixamos em zero, com o lugar do endereço de
-    // retorno que o kernel pula.
+    // funções abaixo só passam memória válida. O sétimo argumento vai na pilha,
+    // depois do lugar de um endereço de retorno, que o kernel pula.
     unsafe {
         asm!(
-            "push 0", "push 0",
+            "push {setimo}", "push 0",
             "syscall",
             "add rsp, 16",
+            setimo = in(reg) setimo,
             inlateout("rax") CLASSE_MACH | numero => resposta,
             in("rdi") a[0], in("rsi") a[1], inlateout("rdx") a[2] => _,
             in("r10") a[3], in("r8") a[4], in("r9") a[5],
@@ -41,28 +41,32 @@ fn chamar(numero: u64, a: [u64; 6]) -> u64 {
 }
 
 fn codigo(numero: u64, a: [u64; 6]) -> Codigo {
-    Codigo(chamar(numero, a) as u32)
+    Codigo(chamar(numero, a, 0) as u32)
 }
 
 /// A porta que representa a própria tarefa. Quem atende é o kernel.
 pub fn task_self() -> Porta {
-    chamar(28, [0; 6]) as Porta
+    chamar(28, [0; 6], 0) as Porta
 }
 
 /// Uma porta nova, só para receber respostas.
 pub fn mach_reply_port() -> Porta {
-    chamar(26, [0; 6]) as Porta
+    chamar(26, [0; 6], 0) as Porta
 }
 
 /// Os tipos de direito sobre uma porta.
 pub mod direito {
     pub const ENVIAR: u32 = 0;
     pub const RECEBER: u32 = 1;
+    /// Receber de várias portas como se fossem uma.
+    pub const CONJUNTO: u32 = 3;
     pub const NOME_MORTO: u32 = 4;
 }
 
 /// O que fazer com um direito ao passá-lo adiante.
 pub mod modo {
+    /// Entrega o direito de receber: a porta muda de dono.
+    pub const MOVE_RECEIVE: u32 = 16;
     /// Entrega um direito de enviar que temos.
     pub const MOVE_SEND: u32 = 17;
     /// Entrega um direito de enviar uma única vez.
@@ -86,6 +90,16 @@ pub fn port_allocate(direito: u32) -> Result<Porta, Codigo> {
     port_allocate_em(task_self(), direito)
 }
 
+/// Cria uma porta e pede memória, com um endereço qualquer para as respostas.
+///
+/// # Safety
+/// O kernel escreve 4 e 8 bytes ali, se puder.
+pub unsafe fn responder_em(lugar: u64) -> [Codigo; 2] {
+    let eu = task_self() as u64;
+    let (receber, opcoes) = (direito::RECEBER as u64, EM_QUALQUER_LUGAR as u64);
+    [codigo(16, [eu, receber, lugar, 0, 0, 0]), codigo(10, [eu, lugar, 4096, opcoes, 0, 0])]
+}
+
 pub fn port_deallocate(porta: Porta) -> Codigo {
     codigo(18, [task_self() as u64, porta as u64, 0, 0, 0, 0])
 }
@@ -96,6 +110,46 @@ pub fn port_mod_refs(porta: Porta, direito: u32, diferenca: i32) -> Codigo {
 
 pub fn port_insert_right(nome: Porta, porta: Porta, modo: u32) -> Codigo {
     codigo(21, [task_self() as u64, nome as u64, porta as u64, modo as u64, 0, 0])
+}
+
+/// Põe uma porta nossa em um conjunto.
+pub fn port_insert_member(porta: Porta, conjunto: Porta) -> Codigo {
+    codigo(22, [task_self() as u64, porta as u64, conjunto as u64, 0, 0, 0])
+}
+
+pub fn port_extract_member(porta: Porta, conjunto: Porta) -> Codigo {
+    codigo(23, [task_self() as u64, porta as u64, conjunto as u64, 0, 0, 0])
+}
+
+/// O `id` da mensagem que devolve uma porta.
+pub const PORTA_DEVOLVIDA: u32 = 69;
+
+/// Se o direito de receber de `porta` for descartado, o kernel não a mata:
+/// manda o direito para `avisar`, dentro de uma mensagem.
+pub fn pedir_de_volta(porta: Porta, avisar: Porta) -> Codigo {
+    pedir_aviso(porta, PORTA_DEVOLVIDA, avisar, modo::MAKE_SEND_ONCE)
+}
+
+pub fn pedir_aviso(porta: Porta, qual: u32, avisar: Porta, modo: u32) -> Codigo {
+    let mut anterior: Porta = 0;
+    // SAFETY: o lugar é uma variável nossa.
+    unsafe { pedir_aviso_em(porta, qual, 0, avisar, modo, &raw mut anterior) }
+}
+
+/// # Safety
+/// O kernel escreve em `anterior` o pedido que havia antes, se puder.
+pub unsafe fn pedir_aviso_em(
+    porta: Porta,
+    qual: u32,
+    contagem: u32,
+    avisar: Porta,
+    modo: u32,
+    anterior: *mut Porta,
+) -> Codigo {
+    let [porta, qual, contagem, avisar, modo] =
+        [porta, qual, contagem, avisar, modo].map(|n| n as u64);
+    let a = [task_self() as u64, porta, qual, contagem, avisar, modo];
+    Codigo(chamar(77, a, anterior as u64) as u32)
 }
 
 pub const EM_QUALQUER_LUGAR: u32 = 1;
@@ -162,6 +216,8 @@ pub mod opcao {
     pub const RECEBER: u32 = 2;
     /// Se a mensagem não couber, deixa-a na fila e diz o tamanho.
     pub const SE_NAO_COUBER_DEIXAR: u32 = 4;
+    /// Com a anterior, diz também de que porta ela é.
+    pub const E_DIZER_DE_QUEM: u32 = 8;
     pub const PRAZO_PARA_ENVIAR: u32 = 0x10;
     pub const PRAZO_PARA_RECEBER: u32 = 0x100;
 }

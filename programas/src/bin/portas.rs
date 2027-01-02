@@ -53,6 +53,8 @@ fn principal(_: Argumentos) -> u8 {
     println!("aumentar o que não temos: {:?}", port_mod_refs(outra, ENVIAR, 70_000));
     port_insert_right(outra, outra, MAKE_SEND);
     println!("mais do que cabe na conta: {:?}", port_mod_refs(outra, ENVIAR, 70_000));
+    // SAFETY: não há memória ali, e o kernel não escreve nada.
+    println!("sem lugar para a resposta: {:?}", unsafe { responder_em(0x10) });
     println!("encerrar a outra: {:?}", port_mod_refs(outra, RECEBER, -1));
     0
 }

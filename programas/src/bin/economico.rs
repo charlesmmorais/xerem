@@ -58,6 +58,20 @@ fn portas() -> Result<(), Codigo> {
     certo(enviar(&mut pacote))?;
     certo(receber(porta, &mut pacote))?;
 
+    // Uma porta que muda de dono, passa por um conjunto e volta.
+    let conjunto = port_allocate(CONJUNTO)?;
+    certo(port_insert_member(porta, conjunto))?;
+    let viajante = port_allocate(RECEBER)?;
+    certo(pedir_de_volta(viajante, porta))?;
+    pacote.cabecalho = Cabecalho { bits: COMPLEXA, remota: achada, ..Default::default() };
+    pacote.cabecalho.bits |= bits(COPY_SEND, 0);
+    pacote.porta = PortaNoCorpo::nova(viajante, MOVE_RECEIVE);
+    certo(enviar(&mut pacote))?;
+    certo(receber(conjunto, &mut pacote))?;
+    certo(port_mod_refs(pacote.porta.nome, RECEBER, -1))?;
+    certo(receber(conjunto, &mut pacote))?;
+    certo(port_mod_refs(pacote.porta.nome, RECEBER, -1))?;
+
     let memoria = vm_allocate(0, 3 * 4096, EM_QUALQUER_LUGAR)?;
     // SAFETY: a memória acabou de chegar, e ninguém mais a conhece.
     certo(unsafe { vm_deallocate(memoria, 3 * 4096) })

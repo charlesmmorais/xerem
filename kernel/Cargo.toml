@@ -1,6 +1,6 @@
 [package]
 name = "xerem"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "MIT"
 description = "Um XNU em grãos: kernel didático em Rust, compatível com XNU, para x86_64"

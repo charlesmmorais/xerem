@@ -11,6 +11,8 @@ use crate::portas::{Direito, Recepcao, Tipo};
 #[repr(u32)]
 pub enum Erro {
     SemEspaco = 3,
+    JaNoConjunto = 11,
+    ForaDoConjunto = 12,
     JaExiste = 13,
     NomeInvalido = 15,
     DireitoInvalido = 17,
@@ -27,6 +29,7 @@ pub const MORTA: u32 = !0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
 pub enum Modo {
+    MoverReceber = 16,
     MoverEnviar = 17,
     MoverUmaVez = 18,
     Copiar = 19,
@@ -37,7 +40,7 @@ pub enum Modo {
 impl Modo {
     pub fn do_numero(numero: u32) -> Option<Self> {
         use Modo::*;
-        [MoverEnviar, MoverUmaVez, Copiar, Criar, CriarUmaVez]
+        [MoverReceber, MoverEnviar, MoverUmaVez, Copiar, Criar, CriarUmaVez]
             .into_iter()
             .find(|&modo| modo as u32 == numero)
     }
@@ -45,6 +48,7 @@ impl Modo {
     /// O tipo de direito que chega ao outro lado.
     pub fn resultado(self) -> Tipo {
         match self {
+            Self::MoverReceber => Tipo::Receber,
             Self::MoverEnviar | Self::Copiar | Self::Criar => Tipo::Enviar,
             Self::MoverUmaVez | Self::CriarUmaVez => Tipo::UmaVez,
         }
@@ -53,6 +57,7 @@ impl Modo {
 
 /// O que uma tarefa pode fazer com a porta que tem este nome.
 struct Nome {
+    /// O direito de receber, ou um conjunto.
     recebe: Option<Direito>,
     /// Um direito de enviar, seja quantas vezes for.
     envia: Option<Direito>,
@@ -74,7 +79,9 @@ impl Nome {
 
     fn tem(&self, tipo: Tipo) -> bool {
         match tipo {
-            Tipo::Receber => self.recebe.is_some(),
+            Tipo::Receber | Tipo::Conjunto => {
+                self.recebe.as_ref().is_some_and(|d| d.tipo() == tipo)
+            }
             _ => self.envia.as_ref().is_some_and(|d| d.tipo() == tipo && d.viva()),
         }
     }
@@ -138,7 +145,7 @@ impl Nomes {
         if !direito.viva() {
             return Ok(MORTA);
         }
-        let conhecida = if direito.tipo() == Tipo::Enviar { self.nome_de(&direito) } else { None };
+        let conhecida = if direito.tipo() == Tipo::UmaVez { None } else { self.nome_de(&direito) };
         let nome = match conhecida {
             Some(nome) => nome,
             None => {
@@ -158,7 +165,8 @@ impl Nomes {
         let vaga = &mut self.0[posicao];
         vaga.geracao = geracao;
         let guardado = vaga.nome.get_or_insert(Nome { recebe: None, envia: None, vezes: 0 });
-        if direito.tipo() == Tipo::Receber {
+        if matches!(direito.tipo(), Tipo::Receber | Tipo::Conjunto) {
+            direito.chegar();
             guardado.recebe = Some(direito);
         } else {
             guardado.vezes = guardado.vezes.saturating_add(1);
@@ -173,7 +181,7 @@ impl Nomes {
             return Err(Erro::ValorInvalido);
         }
         let direito = self.retirar(de, modo)?.ok_or(Erro::PortaMorta)?;
-        let conhecida = if direito.tipo() == Tipo::Enviar { self.nome_de(&direito) } else { None };
+        let conhecida = if direito.tipo() == Tipo::UmaVez { None } else { self.nome_de(&direito) };
         match conhecida {
             Some(conhecida) if conhecida != nome => return Err(Erro::JaTemNome),
             None if self.0[posicao].nome.is_some() => return Err(Erro::JaExiste),
@@ -188,7 +196,7 @@ impl Nomes {
     pub fn conferir(&mut self, nome: u32, modo: Modo) -> Result<bool, Erro> {
         let guardado = self.achar(nome)?;
         let pode = match modo {
-            Modo::Criar | Modo::CriarUmaVez => guardado.tem(Tipo::Receber),
+            Modo::MoverReceber | Modo::Criar | Modo::CriarUmaVez => guardado.tem(Tipo::Receber),
             _ if guardado.morto() => return Ok(false),
             Modo::MoverEnviar | Modo::Copiar => guardado.tem(Tipo::Enviar),
             Modo::MoverUmaVez => guardado.tem(Tipo::UmaVez),
@@ -201,6 +209,11 @@ impl Nomes {
     pub fn retirar(&mut self, nome: u32, modo: Modo) -> Result<Option<Direito>, Erro> {
         let viva = self.conferir(nome, modo)?;
         let guardado = self.achar(nome)?;
+        if modo == Modo::MoverReceber {
+            let direito = guardado.recebe.take();
+            self.arrumar(nome);
+            return Ok(direito);
+        }
         let origem = guardado.recebe.as_ref().or(guardado.envia.as_ref());
         let mut direito = None;
         if viva {
@@ -219,6 +232,11 @@ impl Nomes {
     /// `mach_port_deallocate`: larga um direito, desde que não seja o de receber.
     pub fn largar(&mut self, nome: u32) -> Result<(), Erro> {
         let guardado = self.achar(nome)?;
+        if guardado.tem(Tipo::Conjunto) {
+            guardado.recebe = None;
+            self.arrumar(nome);
+            return Ok(());
+        }
         if guardado.envia.is_none() {
             return Err(Erro::DireitoInvalido);
         }
@@ -232,6 +250,7 @@ impl Nomes {
         const ENVIAR: u32 = 0;
         const RECEBER: u32 = 1;
         const UMA_VEZ: u32 = 2;
+        const CONJUNTO: u32 = 3;
         const NOME_MORTO: u32 = 4;
         const QUANTOS_TIPOS: u32 = 6;
         if qual >= QUANTOS_TIPOS {
@@ -242,29 +261,80 @@ impl Nomes {
             ENVIAR => guardado.tem(Tipo::Enviar),
             RECEBER => guardado.tem(Tipo::Receber),
             UMA_VEZ => guardado.tem(Tipo::UmaVez),
+            CONJUNTO => guardado.tem(Tipo::Conjunto),
             NOME_MORTO => guardado.morto(),
-            _ => false, // conjuntos de portas e etiquetas não existem aqui
+            _ => false, // etiquetas não existem aqui
         };
         if !tem {
             return Err(Erro::DireitoInvalido);
         }
         // Dos que são únicos só se pode abrir mão.
-        if matches!(qual, RECEBER | UMA_VEZ) && !matches!(diferenca, -1..=0) {
+        if matches!(qual, RECEBER | UMA_VEZ | CONJUNTO) && !matches!(diferenca, -1..=0) {
             return Err(Erro::ValorInvalido);
         }
         match (qual, diferenca) {
             (_, 0) => {}
-            (RECEBER, _) => guardado.recebe = None,
+            (RECEBER | CONJUNTO, _) => guardado.recebe = None,
             _ => guardado.somar(diferenca)?,
         }
         self.arrumar(nome);
         Ok(())
     }
 
-    /// Para receber mensagens da porta que tem este nome.
+    /// Para receber mensagens da porta, ou do conjunto, que tem este nome.
     pub fn recepcao(&mut self, nome: u32) -> Result<Recepcao, Erro> {
         let recebe = self.achar(nome)?.recebe.as_ref();
         recebe.map(Direito::recepcao).ok_or(Erro::DireitoInvalido)
+    }
+
+    /// O nome da porta em que `recepcao` achou algo.
+    pub fn nome_de_quem_recebe(&self, recepcao: Recepcao) -> u32 {
+        let vaga = |v: &Vaga| {
+            let nome = v.nome.as_ref();
+            nome.and_then(|n| n.recebe.as_ref()).is_some_and(|d| recepcao.e_de(d))
+        };
+        let posicao = self.0.iter().position(vaga).expect("só recebe quem tem o direito");
+        (posicao as u32) << 8 | self.0[posicao].geracao as u32
+    }
+
+    /// Uma porta e um conjunto, pelos nomes.
+    fn porta_e_conjunto(&mut self, porta: u32, conjunto: u32) -> Result<[&Direito; 2], Erro> {
+        if [porta, conjunto].iter().any(|&nome| nome == NENHUMA || nome == MORTA) {
+            return Err(Erro::DireitoInvalido);
+        }
+        for (nome, tipo) in [(porta, Tipo::Receber), (conjunto, Tipo::Conjunto)] {
+            if !self.achar(nome)?.tem(tipo) {
+                return Err(Erro::DireitoInvalido);
+            }
+        }
+        let recebe = |nome| {
+            let vaga = &self.0[separar(nome).0];
+            vaga.nome.as_ref().and_then(|n| n.recebe.as_ref()).expect("acabamos de conferir")
+        };
+        Ok([recebe(porta), recebe(conjunto)])
+    }
+
+    /// `mach_port_insert_member`.
+    pub fn entrar(&mut self, porta: u32, conjunto: u32) -> Result<(), Erro> {
+        let [porta, conjunto] = self.porta_e_conjunto(porta, conjunto)?;
+        if porta.entrar(conjunto) { Ok(()) } else { Err(Erro::JaNoConjunto) }
+    }
+
+    /// `mach_port_extract_member`.
+    pub fn sair(&mut self, porta: u32, conjunto: u32) -> Result<(), Erro> {
+        let [porta, conjunto] = self.porta_e_conjunto(porta, conjunto)?;
+        if porta.sair(conjunto) { Ok(()) } else { Err(Erro::ForaDoConjunto) }
+    }
+
+    /// Faz `acao` com o direito de receber que tem este nome.
+    pub fn com_quem_recebe<R>(
+        &mut self,
+        nome: u32,
+        acao: impl FnOnce(&Direito) -> R,
+    ) -> Result<R, Erro> {
+        let guardado = self.achar(nome)?;
+        let recebe = guardado.recebe.as_ref().filter(|d| d.tipo() == Tipo::Receber);
+        recebe.map(acao).ok_or(Erro::DireitoInvalido)
     }
 
     /// Este nome é desta porta?

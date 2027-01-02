@@ -6,6 +6,7 @@
 #![no_std]
 
 pub mod mach;
+pub mod servicos;
 
 use core::arch::{asm, global_asm};
 use core::ffi::{CStr, c_char};

@@ -38,7 +38,7 @@ fn principal(_: Argumentos) -> u8 {
 }
 
 fn ajuda() {
-    println!("Programas: echo, cat, sh, ola, argumentos, conta e os outros testes.");
+    println!("Programas: echo, cat, sh, ola, servicos e os outros testes.");
     println!("Ligue a saída de um à entrada de outro com |. Para sair: exit.");
 }
 

@@ -27,4 +27,7 @@ De onde vem cada número ou formato que o kernel não inventou. Anotamos valores
 | Limite de 5 mensagens por fila e aviso de número 71 | `portas.rs`, `mensagens.rs` | `osfmk/mach/port.h` e `osfmk/mach/notify.h`, do XNU, e medidos no PureDarwin |
 | Mensagens 3409 e 3410, para ler e trocar a porta de bootstrap | `mach.rs`, `programas/src/mach.rs` | Contadas em `osfmk/mach/task.defs`, do XNU, e confirmadas no PureDarwin |
 | O que acontece com os direitos quando uma mensagem falha | `mensagens.rs` | Medido no PureDarwin e entendido em `osfmk/ipc/ipc_kmsg.c` |
+| Conjuntos de portas: chamadas, erros e a ordem em que as portas são atendidas | `mach.rs`, `nomes.rs`, `portas.rs` | `osfmk/kern/syscall_sw.c` e `osfmk/mach/kern_return.h`, do XNU; a ordem foi medida no PureDarwin |
+| Devolução de uma porta: chamada 77 e mensagem 69 | `mach.rs`, `mensagens.rs` | `osfmk/mach/mach_traps.h` e `osfmk/mach/notify.h`, do XNU, e medidos no PureDarwin |
+| Regra dos círculos de portas | `portas.rs` | Comentários de `osfmk/ipc/ipc_port.c`, do XNU, e medida no PureDarwin |
 | Resultados esperados | `programas/esperado.txt` | Medidos no PureDarwin 2026.12 (`xnu-12377.121.6`, x86_64) |

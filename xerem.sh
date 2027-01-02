@@ -106,6 +106,8 @@ testar_shell() {
         done
         printf 'echo ainda aqui | cat\r'
         esperar 'xerem\$ ' $((antes + 7))
+        printf 'servicos cliente\r' # dentro do iniciador que roda o shell
+        esperar 'xerem\$ ' $((antes + 8))
         printf 'exit 5\r'
         esperar 'Fim do shell' 1 # mantém a serial aberta até o fim
     } | timeout 90 "${QEMU[@]}" -display none -serial stdio \
@@ -115,6 +117,7 @@ testar_shell() {
         [ "$(grep -acx 'este texto volta' "$saida.limpa")" -eq 2 ] && # o eco e a cópia
         [ "$(grep -ac '^sh: erro' "$saida.limpa")" -eq 3 ] &&
         grep -aqx 'ainda aqui' "$saida.limpa" &&
+        grep -aqx '30 + 1 = 31, atendimento 3' "$saida.limpa" &&
         grep -aqx 'Fim do shell: saiu 5' "$saida.limpa"; then
         echo "ok     shell"
     else

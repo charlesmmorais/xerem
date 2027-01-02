@@ -27,6 +27,11 @@ Os de cima são em assembly e testam uma coisa só. Os de baixo são em Rust, em
 | `portas` | nomes, direitos e quantas vezes temos cada um |
 | `mensagens` | `mach_msg` de uma tarefa para ela mesma: filas, prazos, erros, portas no corpo |
 | `conversa` | duas tarefas que se falam, e uma que morre sem responder |
+| `conjuntos` | esperar por várias portas ao mesmo tempo |
+| `mudanca` | o direito de receber que muda de dono, volta sozinho ou fecha um círculo |
+| `iniciador` | o primeiro programa, no papel do `launchd`: guarda as portas dos serviços e os inicia quando alguém pede |
+| `soma` | um serviço, que só roda a pedido do iniciador |
+| `servicos` | um cliente, que acha serviços pelo nome, os derruba e pede de novo |
 | `paginas` | `mach_vm_allocate` e `mach_vm_deallocate` |
 | `limites` | chega ao máximo de tubos, de portas e de processos e confere que tudo volta ao normal |
 | `troca` | `execve`: argumentos, programa que não existe, endereços ruins |

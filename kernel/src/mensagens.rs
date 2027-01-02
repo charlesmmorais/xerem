@@ -17,10 +17,16 @@ pub mod opcao {
     pub const ENVIAR: u32 = 1;
     pub const RECEBER: u32 = 2;
     pub const SE_NAO_COUBER_DEIXAR: u32 = 4;
+    /// Só tem efeito com a anterior: diz também de que porta é.
+    pub const E_DIZER_DE_QUEM: u32 = 8;
     pub const PRAZO_PARA_ENVIAR: u32 = 0x10;
     pub const PRAZO_PARA_RECEBER: u32 = 0x100;
-    pub const TODAS: u32 =
-        ENVIAR | RECEBER | SE_NAO_COUBER_DEIXAR | PRAZO_PARA_ENVIAR | PRAZO_PARA_RECEBER;
+    pub const TODAS: u32 = E_DIZER_DE_QUEM
+        | ENVIAR
+        | RECEBER
+        | SE_NAO_COUBER_DEIXAR
+        | PRAZO_PARA_ENVIAR
+        | PRAZO_PARA_RECEBER;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -113,7 +119,10 @@ pub struct Mensagem {
     /// Só falta enquanto a mensagem está sendo montada.
     destino: Option<Direito>,
     resposta: Resposta,
-    portas: [Option<Direito>; MAXIMO_DE_PORTAS],
+    /// Os direitos que vão no corpo.
+    pub portas: [Option<Direito>; MAXIMO_DE_PORTAS],
+    /// Leva uma porta para dentro dela mesma, e por isso não pode ser entregue.
+    pub circular: bool,
 }
 
 /// Para onde quem recebe deve responder.
@@ -127,7 +136,8 @@ enum Resposta {
 /// O número com que o XNU indica cada tipo de direito que chega.
 fn codigo(tipo: Tipo) -> u32 {
     match tipo {
-        Tipo::Receber => unreachable!("direitos de receber não viajam"),
+        Tipo::Conjunto => unreachable!("conjuntos não viajam"),
+        Tipo::Receber => Modo::MoverReceber as u32,
         Tipo::Enviar => Modo::MoverEnviar as u32,
         Tipo::UmaVez => Modo::MoverUmaVez as u32,
     }
@@ -149,7 +159,19 @@ impl Mensagem {
             destino: None,
             resposta: Resposta::Nenhuma,
             portas: [const { None }; MAXIMO_DE_PORTAS],
+            circular: false,
         })
+    }
+
+    /// O aviso que leva de volta o direito de receber de uma porta. Quem o
+    /// descartar põe o direito nele.
+    pub fn de_devolucao(destino: Direito) -> Option<Caixa<Self>> {
+        const ID: u32 = 69; // MACH_NOTIFY_PORT_DESTROYED
+        let mut aviso = Self::vazia(Self::CABECALHO + lugar_da_porta(1) as u32, ID, true)?;
+        aviso.corpo()[0] = 1; // uma porta
+        aviso.corpo()[lugar_da_porta(0) + MODO] = Modo::MoverReceber as u8;
+        aviso.destino = Some(destino);
+        Some(aviso)
     }
 
     pub fn destino(&self) -> &Direito {
@@ -257,7 +279,8 @@ pub fn mach_msg(
         let recepcao = recepcao.map_err(|_| Erro::NinguemRecebe)?;
         let deixar = opcoes & opcao::SE_NAO_COUBER_DEIXAR != 0;
         let prazo = prazo(opcao::PRAZO_PARA_RECEBER);
-        receber(recepcao, receber_de, mensagem, cabem, deixar, prazo)?;
+        let dizer = opcoes & opcao::E_DIZER_DE_QUEM != 0;
+        receber(recepcao, mensagem, cabem, deixar.then_some(dizer), prazo)?;
     }
     Ok(())
 }
@@ -289,6 +312,12 @@ fn montar(origem: Virtual, tamanho: u32) -> Result<Caixa<Mensagem>, Erro> {
         if nome != NENHUMA && nome != MORTA {
             let direito = com_portas(|p| p.nomes.retirar(nome, modo));
             let direito = direito.map_err(|_| Erro::DireitoInvalido)?;
+            if let Some(direito) = direito.as_ref().filter(|d| d.tipo() == Tipo::Receber)
+                && !direito.viajar(nova.destino())
+            {
+                nova.circular = true;
+            }
+            let descritor = &mut nova.corpo()[lugar_da_porta(indice)..];
             if direito.is_none() {
                 descritor[..4].copy_from_slice(&MORTA.to_le_bytes());
             }
@@ -309,6 +338,12 @@ fn contar_portas(corpo: &[u8]) -> Result<usize, Erro> {
     if quantas > MAXIMO_DE_PORTAS { Err(Erro::Grande) } else { Ok(quantas) }
 }
 
+/// No cabeçalho só cabem direitos de enviar.
+fn modo_de_enviar(numero: u32) -> Result<Modo, Erro> {
+    let modo = Modo::do_numero(numero).filter(|&modo| modo != Modo::MoverReceber);
+    modo.ok_or(Erro::CabecalhoInvalido)
+}
+
 /// Os direitos do cabeçalho. Só tira algo da tarefa se os dois forem bons.
 fn ler_enderecos(
     nomes: &mut nomes::Nomes,
@@ -317,9 +352,9 @@ fn ler_enderecos(
     let Cabecalho { remota, local, .. } = cabecalho;
     let modo_da_local = match (cabecalho.modo_da_local(), local) {
         (0, NENHUMA) => None,
-        (numero, _) => Some(Modo::do_numero(numero).ok_or(Erro::CabecalhoInvalido)?),
+        (numero, _) => Some(modo_de_enviar(numero)?),
     };
-    let modo = Modo::do_numero(cabecalho.modo_da_remota()).ok_or(Erro::CabecalhoInvalido)?;
+    let modo = modo_de_enviar(cabecalho.modo_da_remota())?;
     let uma_vez = modo == Modo::MoverUmaVez || modo_da_local == Some(Modo::MoverUmaVez);
     if nomes.conferir(remota, modo) != Ok(true) || remota == local && uma_vez {
         return Err(Erro::DestinoInvalido);
@@ -341,13 +376,14 @@ fn ler_enderecos(
     Ok((destino, resposta))
 }
 
-/// Espera uma mensagem e a entrega em `lugar`, onde cabem `cabem` bytes.
+/// Espera uma mensagem e a entrega em `lugar`, onde cabem `cabem` bytes. Se não
+/// couber, ela se perde, ou fica na fila se houver `deixar`; nesse caso, ele diz
+/// se é para contar de que porta ela é.
 fn receber(
     recepcao: Recepcao,
-    nome: u32,
     lugar: Virtual,
     cabem: u32,
-    deixar: bool,
+    deixar: Option<bool>,
     prazo: Option<u64>,
 ) -> Result<(), Erro> {
     // Depois da mensagem vão oito bytes: o tipo deste rabicho e o tamanho dele.
@@ -357,9 +393,13 @@ fn receber(
         copiar_para_o_usuario(bytes, destino).map_err(|_| Erro::DestinoRuim)
     };
 
-    let tamanho = recepcao.esperar(prazo).ok_or(Erro::NadaChegou)?;
+    let (recepcao, tamanho) = recepcao.esperar(prazo).ok_or(Erro::NadaChegou)?;
+    let nome = com_portas(|p| p.nomes.nome_de_quem_recebe(recepcao));
     let coube = tamanho + RABICHO.len() as u32 <= cabem;
-    if !coube && deixar {
+    if !coube && let Some(dizer) = deixar {
+        if dizer && cabem >= 16 {
+            escrever(&nome.to_le_bytes(), 12)?;
+        }
         if cabem >= 8 {
             escrever(&tamanho.to_le_bytes(), 4)?;
         }

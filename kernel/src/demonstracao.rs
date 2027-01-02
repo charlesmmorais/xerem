@@ -112,7 +112,7 @@ fn tarefas_isoladas() {
     }
 }
 
-/// Grãos 4 a 6: roda cada programa que veio com o kernel.
+/// Grãos 4 a 7: roda cada programa que veio com o kernel.
 ///
 /// As linhas que começam com `---` são para `programas/conferir.py`, que compara
 /// o que há entre elas com a resposta do XNU.
@@ -154,10 +154,11 @@ pub fn economia() {
     assert!(matches!(fim, Ok(Fim::Saiu(0))), "as cópias deveriam caber");
 }
 
-/// Um shell de verdade, com quem estiver no teclado.
+/// Um shell de verdade, com quem estiver no teclado. Quem o roda é o iniciador,
+/// para que os programas achem os serviços.
 pub fn shell() {
     println!("\nDigite ajuda para ver o que dá para fazer.\n");
-    match rodar("sh", Descritores::com_terminal()) {
+    match rodar("iniciador", Descritores::com_terminal()) {
         Ok(fim) => println!("Fim do shell: {fim}"),
         Err(erro) => println!("O shell não rodou: {erro:?}"),
     }

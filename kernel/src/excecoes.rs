@@ -138,6 +138,14 @@ impl Quadro {
         Self { rax: primeiro, rdx: segundo, rflags: self.rflags & !CARRY, ..*self }
     }
 
+    /// Só seis argumentos cabem em registradores. O sétimo vem na pilha, depois
+    /// do endereço de retorno da função que fez a chamada.
+    pub fn setimo_argumento(&self) -> Result<u64, Recusa> {
+        let mut bytes = [0; 8];
+        copiar_do_usuario(Virtual(self.rsp.wrapping_add(8)), &mut bytes)?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
     /// O XNU avisa um erro ligando a flag de carry, com o errno em rax.
     pub fn recusar(&mut self, errno: u64) {
         self.rax = errno;
