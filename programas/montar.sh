@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 saida=../build/programas
+rm -rf "$saida"
 mkdir -p "$saida"
 for fonte in *.s; do
     nome=${fonte%.s}

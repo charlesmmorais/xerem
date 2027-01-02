@@ -1,15 +1,18 @@
 //! Xerém: um XNU em grãos.
 //!
-//! Grão 3: várias threads se revezam, no ritmo do relógio.
+//! Grão 4: o kernel roda programas Mach-O sem confiar neles.
 
 #![no_std] // Não há sistema operacional por baixo: nós somos o sistema.
 #![no_main] // Quem chama a primeira função é o bootloader, não o Rust.
 
+mod chamadas;
 mod cpu;
 mod demonstracao;
 mod excecoes;
 mod limine;
+mod macho;
 mod memoria;
+mod processos;
 mod relogio;
 mod segmentos;
 mod serial;
@@ -32,7 +35,7 @@ extern "C" fn kmain() -> ! {
         panic!("o Limine não aceita a revisão pedida do protocolo de boot");
     }
 
-    println!("Xerém {} (grão 3)", env!("CARGO_PKG_VERSION"));
+    println!("Xerém {} (grão 4)", env!("CARGO_PKG_VERSION"));
 
     // Primeiro as exceções: se a memória der errado, queremos saber por quê.
     segmentos::iniciar();
@@ -59,6 +62,7 @@ extern "C" fn continuar() -> ! {
     cpu::ligar_interrupcoes();
 
     demonstracao::threads();
+    demonstracao::programas();
 
     println!("O kernel continua de pé. CPU parada.");
     cpu::encerrar(cpu::Resultado::Sucesso)

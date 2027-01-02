@@ -5,7 +5,7 @@
 //! de endereços; as portas chegam no grão 6.
 
 use crate::memoria::tabelas::{Erro, Mapa, Permissao};
-use crate::memoria::{Fisico, MAPA_DO_KERNEL, Virtual, fisica};
+use crate::memoria::{Fisico, MAPA_DO_KERNEL, PAGINA, Virtual, fisica, paginas};
 use crate::threads;
 
 pub struct Tarefa {
@@ -21,13 +21,30 @@ impl Tarefa {
         Ok(Self { mapa })
     }
 
-    /// Dá à tarefa uma página nova, cheia de zeros, em `endereco`.
-    pub fn alocar(&mut self, endereco: Virtual) -> Result<(), Erro> {
-        let pagina = fisica::alocar().ok_or(Erro::SemMemoria)?;
-        self.mapa.mapear(endereco, pagina, Permissao::Dados).inspect_err(|_| {
-            // SAFETY: a página não chegou a ser mapeada, então é só nossa.
-            unsafe { fisica::liberar(pagina) };
-        })
+    /// Dá à tarefa memória nova a partir de `endereco`, que começa com uma
+    /// cópia de `conteudo` e continua com zeros até completar `tamanho`.
+    pub fn alocar(
+        &mut self,
+        endereco: Virtual,
+        tamanho: u64,
+        conteudo: &[u8],
+        permissao: Permissao,
+    ) -> Result<(), Erro> {
+        let mut pedacos = conteudo.chunks(PAGINA as usize);
+        for base in paginas(endereco.0, endereco.0 + tamanho) {
+            let pagina = fisica::alocar().ok_or(Erro::SemMemoria)?;
+            if let Some(pedaco) = pedacos.next() {
+                // SAFETY: a página é só nossa, e o pedaço cabe nela.
+                unsafe {
+                    pagina.ponteiro::<u8>().copy_from_nonoverlapping(pedaco.as_ptr(), pedaco.len());
+                }
+            }
+            self.mapa.mapear(Virtual(base), pagina, permissao).inspect_err(|_| {
+                // SAFETY: a página não chegou a ser mapeada, então é só nossa.
+                unsafe { fisica::liberar(pagina) };
+            })?;
+        }
+        Ok(())
     }
 
     pub fn raiz(&self) -> Fisico {

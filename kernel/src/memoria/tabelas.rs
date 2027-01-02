@@ -4,11 +4,12 @@
 //! dá exatamente uma página. A CPU usa 9 bits do endereço para escolher a
 //! entrada em cada nível; os 12 bits que sobram são a posição na página.
 
-use super::{Fisico, Virtual, fisica};
+use super::{Fisico, LIMITE_DO_USUARIO, Virtual, fisica};
 use crate::cpu;
 
 const PRESENTE: u64 = 1 << 0;
 const ESCRITA: u64 = 1 << 1;
+const USUARIO: u64 = 1 << 2;
 /// Não guardar cópias: em um dispositivo, cada leitura e escrita conta.
 const SEM_CACHE: u64 = 1 << 4;
 const NAO_EXECUTA: u64 = 1 << 63;
@@ -65,7 +66,7 @@ impl Mapa {
             if entrada.read() & PRESENTE != 0 {
                 return Err(Erro::JaMapeado);
             }
-            entrada.write(fisico.0 | PRESENTE | permissao.bits());
+            entrada.write(fisico.0 | PRESENTE | permissao.bits() | de_quem(virtual_));
         }
         Ok(())
     }
@@ -103,7 +104,8 @@ impl Mapa {
                     }
                     // A página vem zerada, ou seja, com 512 entradas ausentes.
                     // Aqui liberamos a escrita; quem restringe é o nível 1.
-                    entrada.write(fisica::alocar()?.0 | PRESENTE | ESCRITA);
+                    let nova = fisica::alocar()?.0;
+                    entrada.write(nova | PRESENTE | ESCRITA | de_quem(virtual_));
                 }
                 tabela = Fisico(entrada.read() & ENDERECO);
             }
@@ -166,6 +168,11 @@ unsafe fn liberar_entradas(tabela: Fisico, nivel: u32, quantas: usize) {
             }
         }
     }
+}
+
+/// A metade de baixo é dos programas. A de cima, só o kernel acessa.
+fn de_quem(virtual_: Virtual) -> u64 {
+    if virtual_.0 < LIMITE_DO_USUARIO { USUARIO } else { 0 }
 }
 
 /// Endereço da entrada de `tabela` que `virtual_` escolhe naquele nível.

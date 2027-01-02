@@ -3,20 +3,26 @@
 //! Ela para o que estava fazendo, guarda onde estava e salta para um endereço
 //! que nós escolhemos. Sem isso, qualquer erro reinicia a máquina.
 //!
-//! Interrupções de dispositivos, como o relógio, chegam pelo mesmo caminho.
+//! Interrupções de dispositivos, como o relógio, chegam pelo mesmo caminho, e
+//! as chamadas que os programas fazem ao kernel também.
 
 use crate::cpu::{self, RegistroDeTabela};
-use crate::memoria::Virtual;
-use crate::relogio;
+use crate::memoria::{self, Virtual};
 use crate::segmentos;
 use crate::unico::Unico;
+use crate::{chamadas, processos, relogio};
 use core::arch::global_asm;
 use core::fmt;
 use core::mem::size_of;
+use core::sync::atomic::AtomicU64;
 
 const QUANTAS: usize = 48; // 32 da própria CPU e 16 para dispositivos
 const FALTA_DUPLA: usize = 8;
 const FALTA_DE_PAGINA: usize = 14;
+/// Não é uma exceção: marca os quadros montados por `entrada_de_chamada`.
+const CHAMADA: u64 = 256;
+
+static RSP_DO_PROGRAMA: AtomicU64 = AtomicU64::new(0);
 
 // Uma entrada de 16 bytes para cada exceção. Algumas empilham um código de
 // erro e outras não; nas que não, empilhamos zero para ficarem todas iguais.
@@ -46,40 +52,94 @@ global_asm!(
     "mov rdi, rsp", // o que acabamos de empilhar é a struct `Quadro`
     "cld",
     "call {tratar}",
+    "restaurar:",
     "pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8",
     "pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax",
     "add rsp, 16", // número e código de erro
     "iretq",
+    // voltar_para(quadro): como se `quadro` tivesse acabado de ser interrompido.
+    ".globl voltar_para",
+    "voltar_para:",
+    "mov rsp, rdi",
+    "jmp restaurar",
+    // A instrução `syscall` chega aqui. Ela guarda rip em rcx e rflags em r11,
+    // mas deixa a pilha do programa. Trocamos de pilha e montamos um quadro
+    // igual ao das exceções. Guardar rsp em um lugar fixo só é seguro porque
+    // há uma CPU só e as interrupções estão desligadas.
+    ".globl entrada_de_chamada",
+    "entrada_de_chamada:",
+    "mov [rip + {rsp_do_programa}], rsp",
+    "mov rsp, [rip + {pilha}]",
+    "push {ss}",
+    "push qword ptr [rip + {rsp_do_programa}]",
+    "push r11",
+    "push {cs}",
+    "push rcx",
+    "push 0", // sem código de erro
+    "push {chamada}",
+    "jmp salvar_e_tratar",
     tratar = sym tratar,
     quantas = const QUANTAS,
+    rsp_do_programa = sym RSP_DO_PROGRAMA,
+    pilha = sym segmentos::PILHA_DAS_CHAMADAS,
+    ss = const segmentos::DADOS_DO_USUARIO,
+    cs = const segmentos::CODIGO_DO_USUARIO,
+    chamada = const CHAMADA,
 );
 
 /// O estado do programa interrompido, na ordem em que foi empilhado.
 /// Mudar um campo aqui muda o registrador quando a exceção retorna.
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
-struct Quadro {
-    r15_a_r8: [u64; 8],
+pub struct Quadro {
+    r15: u64,
+    r14: u64,
+    r13: u64,
+    r12: u64,
+    r11: u64,
+    pub r10: u64,
+    pub r9: u64,
+    pub r8: u64,
     rbp: u64,
-    rdi: u64,
-    rsi: u64,
-    rdx: u64,
+    pub rdi: u64,
+    pub rsi: u64,
+    pub rdx: u64,
     rcx: u64,
     rbx: u64,
-    rax: u64,
+    pub rax: u64,
     numero: u64,
     codigo: u64,
     // Daqui em diante, quem empilha é a CPU.
     rip: u64,
     cs: u64,
-    rflags: u64,
+    pub rflags: u64,
     rsp: u64,
     ss: u64,
+}
+
+impl Quadro {
+    /// Estado inicial de um programa: tudo zerado, menos onde começa e a pilha.
+    pub fn de_programa(entrada: Virtual, pilha: Virtual) -> Self {
+        const INTERRUPCOES_LIGADAS: u64 = 1 << 9;
+        Self {
+            rip: entrada.0,
+            rsp: pilha.0,
+            cs: segmentos::CODIGO_DO_USUARIO as u64,
+            ss: segmentos::DADOS_DO_USUARIO as u64,
+            rflags: INTERRUPCOES_LIGADAS,
+            ..Self::default()
+        }
+    }
+
+    fn e_de_programa(&self) -> bool {
+        self.cs & 3 == 3
+    }
 }
 
 // Acessos à memória que podem falhar sem derrubar o kernel. Devolvem ACESSO_OK
 // ou, se a CPU recusar, o código de erro que `tratar` põe em rax.
 global_asm!(
-    ".globl tentar_ler, tentar_escrever",
+    ".globl tentar_ler, tentar_escrever, copiar",
     "tentar_ler:",
     "2: mov al, [rdi]",
     "mov rax, {ok}",
@@ -88,11 +148,18 @@ global_asm!(
     "3: lock or byte ptr [rdi], 0", // escreve sem mudar o valor
     "mov rax, {ok}",
     "ret",
+    // copiar(destino, origem, tamanho)
+    "copiar:",
+    "mov rcx, rdx",
+    "5: rep movsb",
+    "mov rax, {ok}",
+    "ret",
     "4: ret",
     // Se a instrução da esquerda falhar, continue na da direita.
     ".pushsection .rodata.recuperacao, \"a\"",
     ".quad 2b, 4b",
     ".quad 3b, 4b",
+    ".quad 5b, 4b",
     ".popsection",
     ok = const ACESSO_OK as i32,
 );
@@ -105,6 +172,9 @@ unsafe extern "C" {
     static recuperacao_fim: [u64; 2];
     fn tentar_ler(endereco: u64) -> i64;
     fn tentar_escrever(endereco: u64) -> i64;
+    fn copiar(destino: *mut u8, origem: u64, tamanho: usize) -> i64;
+    fn voltar_para(quadro: *const Quadro) -> !;
+    fn entrada_de_chamada();
 }
 
 /// Por que a CPU recusou um acesso à memória.
@@ -146,13 +216,44 @@ pub fn experimentar_escrita(endereco: Virtual) -> Result<(), Recusa> {
     resultado(unsafe { tentar_escrever(endereco.0) })
 }
 
+/// Copia da memória do programa atual, sem confiar no endereço que ele deu.
+///
+/// Primeiro o limite: sem ele, o programa pediria ao kernel que lesse a memória
+/// do próprio kernel. Depois a tabela de recuperação cuida do resto.
+pub fn copiar_do_usuario(origem: Virtual, destino: &mut [u8]) -> Result<(), Recusa> {
+    let fim = origem.0.checked_add(destino.len() as u64).ok_or(Recusa::SemPagina)?;
+    if fim > memoria::LIMITE_DO_USUARIO {
+        return Err(Recusa::SemPagina);
+    }
+    // SAFETY: `destino` é nosso, e uma falha na origem é contornada.
+    resultado(unsafe { copiar(destino.as_mut_ptr(), origem.0, destino.len()) })
+}
+
+/// Começa um programa na thread atual, sem volta.
+///
+/// Não chamamos o programa: fingimos que ele já rodava e foi interrompido.
+/// Ao "retornar", a CPU larga os privilégios de kernel.
+pub fn entrar_no_programa(quadro: &Quadro) -> ! {
+    assert!(quadro.e_de_programa());
+    // SAFETY: o quadro está na pilha desta thread, que não será mais usada até
+    // a próxima entrada no kernel, e seus segmentos são de usuário.
+    unsafe { voltar_para(quadro) }
+}
+
 extern "C" fn tratar(quadro: &mut Quadro) {
     match quadro.numero {
         // Pode trocar de thread. Nesse caso, só volta aqui, e ao programa
         // interrompido, quando esta thread for escolhida de novo.
         relogio::INTERRUPCAO => return relogio::tique(),
         relogio::INTERRUPCAO_FALSA => return,
+        CHAMADA => return chamadas::tratar(quadro),
         _ => {}
+    }
+
+    if quadro.e_de_programa()
+        && let Some(sinal) = sinal_para(quadro)
+    {
+        processos::encerrar_atual(processos::Fim::Sinal(sinal));
     }
 
     if quadro.numero == FALTA_DE_PAGINA as u64
@@ -180,6 +281,29 @@ extern "C" fn tratar(quadro: &mut Quadro) {
             let codigo = quadro.codigo;
             panic!("exceção {numero}, código {codigo:#x} (rip {rip:#x}, rsp {rsp:#x})");
         }
+    }
+}
+
+/// O sinal com que o XNU encerra um programa que causou esta exceção, ou `None`
+/// se o problema não é culpa do programa.
+fn sinal_para(quadro: &Quadro) -> Option<u8> {
+    const SIGILL: u8 = 4;
+    const SIGTRAP: u8 = 5;
+    const SIGFPE: u8 = 8;
+    const SIGBUS: u8 = 10;
+    const SIGSEGV: u8 = 11;
+    match quadro.numero as usize {
+        0 | 16 | 19 => Some(SIGFPE),
+        1 | 3 => Some(SIGTRAP),
+        5..=7 | 10..=12 => Some(SIGILL),
+        13 => Some(SIGSEGV), // instrução proibida a programas, entre outras
+        FALTA_DE_PAGINA => {
+            // Para um programa, a memória do kernel é como se não existisse.
+            let do_kernel = cpu::endereco_da_falta() >= memoria::LIMITE_DO_USUARIO;
+            let existe = Recusa::do_codigo(quadro.codigo) == Recusa::SemPermissao;
+            Some(if existe && !do_kernel { SIGBUS } else { SIGSEGV })
+        }
+        _ => None,
     }
 }
 
@@ -214,4 +338,6 @@ pub fn iniciar() {
     let registro = RegistroDeTabela::novo(size_of::<[[u64; 2]; QUANTAS]>(), tabela);
     // SAFETY: a tabela é global e todas as entradas apontam para código válido.
     unsafe { cpu::usar_excecoes(&registro) };
+    // SAFETY: `entrada_de_chamada` troca de pilha antes de qualquer outra coisa.
+    unsafe { cpu::ligar_chamadas(entrada_de_chamada as *const () as u64) };
 }

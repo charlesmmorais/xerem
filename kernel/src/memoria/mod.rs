@@ -14,6 +14,9 @@ use tabelas::{Mapa, Permissao};
 
 pub const PAGINA: u64 = 4096;
 
+/// Onde acaba a parte dos programas no espaço de endereços, como no XNU.
+pub const LIMITE_DO_USUARIO: u64 = 0x0000_7fff_ffff_f000;
+
 /// Topo da pilha do kernel, longe do resto dele (ver `linker.ld`).
 pub const PILHA_TOPO: Virtual = Virtual(0xffff_ffff_c000_0000);
 const PILHA_PAGINAS: u64 = 16;
@@ -88,6 +91,16 @@ fn montar_mapa_do_kernel() -> Result<Mapa, tabelas::Erro> {
         }
     }
 
+    //    Os arquivos que o Limine carregou ficam no mesmo tipo de trecho que o
+    //    kernel, então entram à parte, e só para leitura.
+    for arquivo in limine::arquivos() {
+        let inicio = arquivo.conteudo.as_ptr() as u64;
+        for base in paginas(inicio, inicio + arquivo.conteudo.len() as u64) {
+            let fisico = Fisico(base - DESLOCAMENTO.load(Ordering::Relaxed));
+            mapa.mapear(Virtual(base), fisico, Permissao::Leitura)?;
+        }
+    }
+
     // 2. O próprio kernel, cada parte só com o que precisa.
     let deslocamento = limine::deslocamento_do_kernel();
     let partes = [
@@ -153,6 +166,6 @@ pub fn liberar_pilha(numero: usize) {
 }
 
 /// Endereço de cada página entre `inicio` e `fim`.
-fn paginas(inicio: u64, fim: u64) -> impl Iterator<Item = u64> {
+pub fn paginas(inicio: u64, fim: u64) -> impl Iterator<Item = u64> {
     (inicio..fim).step_by(PAGINA as usize)
 }

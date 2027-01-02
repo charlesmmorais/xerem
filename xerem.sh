@@ -29,12 +29,18 @@ baixar_limine() {
 # Os argumentos vão para o cargo (ex.: --features teste).
 compilar() {
     baixar_limine
+    ./programas/montar.sh
     (cd kernel && cargo build --release "$@")
     local raiz=build/iso
     rm -rf "$raiz"
     mkdir -p "$raiz/boot/limine" "$raiz/EFI/BOOT"
     cp kernel/target/x86_64-unknown-none/release/xerem "$raiz/boot/"
-    cp limine.conf "$LIMINE"/limine-bios.sys "$LIMINE"/limine-bios-cd.bin \
+    cp -r build/programas "$raiz/boot/"
+    { # cada programa vira um arquivo que o Limine entrega ao kernel
+        cat limine.conf
+        for p in build/programas/*; do echo "    module_path: boot():/boot/programas/${p##*/}"; done
+    } > "$raiz/boot/limine/limine.conf"
+    cp "$LIMINE"/limine-bios.sys "$LIMINE"/limine-bios-cd.bin \
         "$LIMINE"/limine-uefi-cd.bin "$raiz/boot/limine/"
     cp "$LIMINE/BOOTX64.EFI" "$raiz/EFI/BOOT/"
     xorriso -report_about WARNING -as mkisofs -R -J \
@@ -82,8 +88,10 @@ case "${1:-}" in
         uefi=$(firmware_uefi)
         compilar --features teste
         testar_em bios $SUCESSO "O kernel continua de pé"
+        ./programas/conferir.py build/saida-bios.txt programas/esperado.txt
         testar_em uefi $SUCESSO "O kernel continua de pé" \
             -drive "if=pflash,unit=0,format=raw,readonly=on,file=$uefi"
+        ./programas/conferir.py build/saida-uefi.txt programas/esperado.txt
         # Com mais RAM, parte dela fica acima de 4 GiB e a janela física cresce.
         testar_em muita-ram $SUCESSO "O kernel continua de pé" -m 5G
         compilar --features teste-estouro

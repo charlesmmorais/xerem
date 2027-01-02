@@ -39,17 +39,19 @@ fn enviar(byte: u8) {
     }
 }
 
+fn enviar_de_terminal(byte: u8) {
+    if byte == b'\n' {
+        enviar(b'\r'); // terminais seriais esperam os dois
+    }
+    enviar(byte);
+}
+
 /// Com este tipo, o Rust nos dá `write!` e a formatação de graça.
 struct Serial;
 
 impl Write for Serial {
     fn write_str(&mut self, texto: &str) -> fmt::Result {
-        for byte in texto.bytes() {
-            if byte == b'\n' {
-                enviar(b'\r'); // terminais seriais esperam os dois
-            }
-            enviar(byte);
-        }
+        texto.bytes().for_each(enviar_de_terminal);
         Ok(())
     }
 }
@@ -60,6 +62,11 @@ static SERIAL: Unico<Serial> = Unico::novo(Serial);
 pub fn imprimir(linha: fmt::Arguments) {
     // Escrever na serial nunca falha; ver `write_str`.
     SERIAL.usar(|serial| _ = writeln!(serial, "{linha}"));
+}
+
+/// Escreve bytes como vieram, sejam ou não texto.
+pub fn escrever(bytes: &[u8]) {
+    SERIAL.usar(|_| bytes.iter().for_each(|&byte| enviar_de_terminal(byte)));
 }
 
 /// Para o pânico: escreve mesmo que a serial esteja em uso, porque quem a

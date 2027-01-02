@@ -4,9 +4,9 @@
 
 use crate::excecoes::{experimentar_escrita, experimentar_leitura};
 use crate::memoria::tabelas::Permissao;
-use crate::memoria::{self, MAPA_DO_KERNEL, Virtual, fisica};
+use crate::memoria::{self, MAPA_DO_KERNEL, PAGINA, Virtual, fisica};
 use crate::tarefas::Tarefa;
-use crate::{println, relogio, threads};
+use crate::{limine, println, processos, relogio, threads};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Grão 2: mapeia uma página, usa, desfaz e confere cada passo.
@@ -98,12 +98,28 @@ fn tarefas_isoladas() {
 
     let tarefas = [1, 2].map(|valor| {
         let mut tarefa = Tarefa::nova().expect("sem memória");
-        tarefa.alocar(ENDERECO).expect("o endereço estava vago");
+        tarefa.alocar(ENDERECO, PAGINA, &[], Permissao::Dados).expect("o endereço estava vago");
         let raiz = tarefa.raiz();
         (tarefa, threads::criar(raiz, threads::NORMAL, escrever_e_conferir, valor))
     });
     for (tarefa, thread) in tarefas {
         threads::esperar_fim(thread);
         tarefa.terminar();
+    }
+}
+
+/// Grão 4: roda cada programa que veio com o kernel.
+///
+/// As linhas que começam com `---` são para `programas/conferir.py`, que compara
+/// o que há entre elas com a resposta do XNU.
+pub fn programas() {
+    for arquivo in limine::arquivos() {
+        let antes = fisica::quantas_livres();
+        println!("--- {}", arquivo.nome);
+        match processos::executar(arquivo.nome, arquivo.conteudo) {
+            Ok(fim) => println!("--- {}: {}", arquivo.nome, fim.codigo()),
+            Err(erro) => println!("--- {}: não rodou: {erro:?}", arquivo.nome),
+        }
+        assert_eq!(fisica::quantas_livres(), antes, "o programa deixou memória para trás");
     }
 }

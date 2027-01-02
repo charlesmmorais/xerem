@@ -5,7 +5,8 @@
 //! da outra. O resto deste arquivo decide para qual ir.
 
 use crate::cpu;
-use crate::memoria::{self, Fisico};
+use crate::memoria::{self, Fisico, Virtual};
+use crate::segmentos;
 use crate::unico::Unico;
 use core::arch::global_asm;
 
@@ -35,8 +36,10 @@ enum Estado {
 struct Thread {
     estado: Estado,
     prioridade: u8,
-    /// Topo da pilha quando ela parou. Só vale enquanto não está rodando.
+    /// Onde a pilha estava quando ela parou. Só vale enquanto não está rodando.
     pilha: u64,
+    /// Onde a pilha começa. É por ali que um programa entra no kernel.
+    topo: Virtual,
     /// Tabelas de páginas da tarefa a que pertence.
     raiz: Fisico,
 }
@@ -102,7 +105,13 @@ unsafe extern "C" {
 pub fn iniciar() {
     let raiz = memoria::raiz_do_kernel();
     ESCALONADOR.usar(|e| {
-        e.threads[0] = Some(Thread { estado: Estado::Pronta, prioridade: NORMAL, pilha: 0, raiz });
+        e.threads[0] = Some(Thread {
+            estado: Estado::Pronta,
+            prioridade: NORMAL,
+            pilha: 0,
+            topo: memoria::PILHA_TOPO,
+            raiz,
+        });
     });
     _ = criar(raiz, OCIOSA, ociosa, 0); // nunca termina, então ninguém a espera
 }
@@ -137,7 +146,7 @@ pub fn criar(
         // SAFETY: a pilha acabou de ser mapeada e ninguém a usa ainda.
         unsafe { (pilha as *mut [u64; 7]).write(guardados) };
 
-        e.threads[vaga] = Some(Thread { estado: Estado::Pronta, prioridade, pilha, raiz });
+        e.threads[vaga] = Some(Thread { estado: Estado::Pronta, prioridade, pilha, topo, raiz });
         Aguardada(vaga)
     })
 }
@@ -154,6 +163,7 @@ pub fn escalonar() {
             }
             let guardar_em = &raw mut e.atual().pilha;
             e.atual = proxima;
+            segmentos::entrar_por(e.atual().topo);
             Some((guardar_em, e.atual().pilha, e.atual().raiz))
         });
         if let Some((guardar_em, pilha, raiz)) = troca {
@@ -208,8 +218,8 @@ pub fn esperar_fim(Aguardada(posicao): Aguardada) {
     ESCALONADOR.usar(|e| e.threads[posicao] = None);
 }
 
-/// Fim da thread atual. Chega aqui quando a função dela retorna.
-extern "C" fn terminar() -> ! {
+/// Fim da thread atual. Chega aqui também quando a função dela retorna.
+pub extern "C" fn terminar() -> ! {
     cpu::sem_interrupcoes(|| {
         let posicao = ESCALONADOR.usar(|e| {
             e.atual().estado = Estado::Terminada;
@@ -219,6 +229,11 @@ extern "C" fn terminar() -> ! {
         escalonar();
         unreachable!("uma thread terminada voltou a rodar");
     })
+}
+
+/// As tabelas de páginas da thread atual, que identificam a tarefa dela.
+pub fn raiz_atual() -> Fisico {
+    ESCALONADOR.usar(|e| e.atual().raiz)
 }
 
 /// Há alguma thread que usa estas tabelas de páginas?

@@ -5,6 +5,7 @@
 //! uma identificação fixa e um ponteiro que o Limine preenche com a resposta.
 
 use core::cell::UnsafeCell;
+use core::ffi::{CStr, c_char};
 
 const REVISAO: u64 = 3;
 
@@ -75,6 +76,29 @@ struct EnderecoDoKernel {
     virtual_: u64,
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Arquivos {
+    revisao: u64,
+    quantidade: u64,
+    arquivos: *const &'static ArquivoDoLimine,
+}
+
+/// O começo do formato do Limine; os campos seguintes não nos interessam.
+#[repr(C)]
+struct ArquivoDoLimine {
+    revisao: u64,
+    endereco: *const u8,
+    tamanho: u64,
+    caminho: *const c_char,
+}
+
+/// Um arquivo que o bootloader deixou na memória.
+pub struct Arquivo {
+    pub nome: &'static str,
+    pub conteudo: &'static [u8],
+}
+
 /// Um trecho da memória física e para que ele serve.
 #[repr(C)]
 pub struct Regiao {
@@ -116,4 +140,27 @@ pub fn regioes() -> &'static [&'static Regiao] {
 pub fn deslocamento_do_kernel() -> u64 {
     let kernel = KERNEL.ler().resposta.expect("o Limine não informou onde pôs o kernel");
     kernel.virtual_ - kernel.fisico
+}
+
+#[unsafe(link_section = ".limine_requests")]
+static ARQUIVOS: DoBootloader<Pedido<Arquivos>> = pedido(0x3e7e279702be32af, 0xca1c4f3bd1280cee);
+
+/// Os arquivos listados como `module_path` no limine.conf. Até o kernel ter um
+/// disco, é assim que os programas chegam a ele.
+pub fn arquivos() -> impl Iterator<Item = Arquivo> {
+    // Sem nenhum arquivo, o Limine pode nem responder.
+    let lista = match ARQUIVOS.ler().resposta {
+        // SAFETY: o protocolo garante `quantidade` ponteiros válidos.
+        Some(r) => unsafe { core::slice::from_raw_parts(r.arquivos, r.quantidade as usize) },
+        None => &[],
+    };
+    lista.iter().map(|a| {
+        // SAFETY: o protocolo garante um texto terminado em zero e `tamanho`
+        // bytes a partir de `endereco`, que ninguém altera.
+        let (caminho, conteudo) = unsafe {
+            (CStr::from_ptr(a.caminho), core::slice::from_raw_parts(a.endereco, a.tamanho as usize))
+        };
+        let caminho = caminho.to_str().expect("nome de arquivo fora do UTF-8");
+        Arquivo { nome: caminho.rsplit('/').next().unwrap_or(caminho), conteudo }
+    })
 }

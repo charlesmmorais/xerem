@@ -1,5 +1,6 @@
 //! As poucas instruções que o Rust não oferece como linguagem.
 
+use crate::segmentos;
 use core::arch::asm;
 
 /// Escreve um byte em uma porta de E/S.
@@ -50,19 +51,64 @@ pub unsafe fn usar_excecoes(registro: &RegistroDeTabela) {
     unsafe { asm!("lidt [{}]", in(reg) registro, options(readonly, nostack, preserves_flags)) };
 }
 
+/// Registradores de configuração da CPU, lidos e escritos por número.
+mod msr {
+    pub const APIC_BASE: u32 = 0x1b;
+    pub const EFER: u32 = 0xc000_0080;
+    pub const STAR: u32 = 0xc000_0081;
+    pub const LSTAR: u32 = 0xc000_0082;
+    pub const SFMASK: u32 = 0xc000_0084;
+}
+
+fn ler_msr(numero: u32) -> u64 {
+    let (baixo, alto): (u32, u32);
+    // SAFETY: só lê, e todos os números acima existem em CPUs de 64 bits.
+    unsafe {
+        asm!("rdmsr", in("ecx") numero, out("eax") baixo, out("edx") alto,
+             options(nomem, nostack, preserves_flags));
+    }
+    (alto as u64) << 32 | baixo as u64
+}
+
+/// # Safety
+/// Estes registradores mudam como a CPU funciona. Quem chama garante o valor.
+unsafe fn escrever_msr(numero: u32, valor: u64) {
+    // SAFETY: garantido por quem chama.
+    unsafe {
+        asm!("wrmsr", in("ecx") numero, in("eax") valor as u32, in("edx") (valor >> 32) as u32,
+             options(nostack, preserves_flags));
+    }
+}
+
 /// Liga as duas proteções de que as nossas tabelas de páginas dependem.
 pub fn ligar_protecoes() {
-    const EFER: u32 = 0xc000_0080;
-    const PERMITE_NAO_EXECUTAR: u32 = 1 << 11;
+    const PERMITE_NAO_EXECUTAR: u64 = 1 << 11;
     const PROTEGE_ATE_DO_KERNEL: u64 = 1 << 16;
     // SAFETY: só torna a CPU mais rigorosa; o kernel já segue as duas regras.
     unsafe {
         // Sem isto, o bit "não executa" das tabelas seria um erro.
-        asm!("rdmsr", "or eax, {bit}", "wrmsr", bit = const PERMITE_NAO_EXECUTAR,
-             in("ecx") EFER, out("eax") _, out("edx") _, options(nostack));
+        escrever_msr(msr::EFER, ler_msr(msr::EFER) | PERMITE_NAO_EXECUTAR);
         // Sem isto, o kernel poderia escrever em páginas só de leitura.
         asm!("mov {t}, cr0", "or {t}, {bit}", "mov cr0, {t}",
              t = out(reg) _, bit = in(reg) PROTEGE_ATE_DO_KERNEL, options(nostack));
+    }
+}
+
+/// Liga a instrução `syscall`, que passa a saltar para `entrada`.
+///
+/// # Safety
+/// `entrada` precisa saber que chega com a pilha do programa e sem interrupções.
+pub unsafe fn ligar_chamadas(entrada: u64) {
+    const PERMITE_SYSCALL: u64 = 1;
+    // Bits de rflags que o programa não pode trazer para dentro do kernel:
+    // passo a passo, interrupções, direção, tarefa aninhada e alinhamento.
+    const DESLIGAR_AO_ENTRAR: u64 = 1 << 8 | 1 << 9 | 1 << 10 | 1 << 14 | 1 << 18;
+    // SAFETY: garantido por quem chama.
+    unsafe {
+        escrever_msr(msr::STAR, (segmentos::CODIGO as u64) << 32);
+        escrever_msr(msr::LSTAR, entrada);
+        escrever_msr(msr::SFMASK, DESLIGAR_AO_ENTRAR);
+        escrever_msr(msr::EFER, ler_msr(msr::EFER) | PERMITE_SYSCALL);
     }
 }
 
@@ -101,17 +147,10 @@ pub fn dormir_ate_interrupcao() {
 
 /// Endereço físico do APIC local, ou `None` se ele não atende pela memória.
 pub fn base_do_apic() -> Option<u64> {
-    const APIC_BASE: u32 = 0x1b;
-    const SO_POR_REGISTRADORES: u32 = 1 << 10; // modo x2APIC
-    const LIGADO: u32 = 1 << 11;
-    let (baixo, alto): (u32, u32);
-    // SAFETY: só lê um registrador, que existe em toda CPU de 64 bits.
-    unsafe {
-        asm!("rdmsr", in("ecx") APIC_BASE, out("eax") baixo, out("edx") alto,
-             options(nomem, nostack, preserves_flags));
-    }
-    (baixo & (LIGADO | SO_POR_REGISTRADORES) == LIGADO)
-        .then_some((alto as u64) << 32 | (baixo & 0xffff_f000) as u64)
+    const SO_POR_REGISTRADORES: u64 = 1 << 10; // modo x2APIC
+    const LIGADO: u64 = 1 << 11;
+    let valor = ler_msr(msr::APIC_BASE);
+    (valor & (LIGADO | SO_POR_REGISTRADORES) == LIGADO).then_some(valor & 0x000f_ffff_ffff_f000)
 }
 
 /// Apaga a tradução de um endereço que a CPU tenha guardado (a TLB).
