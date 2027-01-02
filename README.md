@@ -4,7 +4,7 @@
 
 Xerém é o milho quebrado em pedaços miúdos. Aqui, o que se quebra é o XNU, o kernel do macOS: cada grão é uma lição curta que termina em um kernel que funciona.
 
-> **Estado:** grão 2 de 9. O kernel liga, assume a memória e sobrevive a um acesso inválido. Ele ainda não roda nenhum programa.
+> **Estado:** grão 3 de 9. O kernel liga, assume a memória e reveza várias threads, em tarefas isoladas. Ele ainda não roda nenhum programa.
 
 ## Rodar
 
@@ -18,15 +18,20 @@ sudo apt install build-essential git qemu-system-x86 xorriso ovmf
 ./xerem.sh testar    # confere BIOS, UEFI, muita RAM e pilha estourada
 ```
 
-Saída esperada:
+Saída esperada (a memória livre e o número de trocas variam um pouco):
 
 ```
-Xerém 0.2.0 (grão 2)
-Memória livre: 254 MiB
+Xerém 0.3.0 (grão 3)
+Memória livre: 253 MiB
 Escrever no código do kernel: recusado, a página não permite
 Ler 0xffffffffd0000000: recusado, não há página ali
 Ler 0xffffffffd0000000 depois de mapear: 0xca11ab1e
-Páginas gastas em tabelas: 2
+Duas threads em 30 tiques: 30 trocas, nenhuma pedida por elas
+Tarefa 1: escreveu 1 em 0x400000 e leu 1
+Tarefa 2: escreveu 2 em 0x400000 e leu 2
+Tarefa 1: escreveu 1 em 0x400000 e leu 1
+Tarefa 2: escreveu 2 em 0x400000 e leu 2
+Threads e tarefas encerradas: nenhuma página perdida
 O kernel continua de pé. CPU parada.
 ```
 
@@ -36,7 +41,7 @@ O kernel continua de pé. CPU parada.
 | --- | --- | --- |
 | 1 | [Boot e porta serial](docs/grao-01-boot.md) | Pronto |
 | 2 | [Memória física e virtual](docs/grao-02-memoria.md) | Pronto |
-| 3 | Tarefas, threads e escalonador | A fazer |
+| 3 | [Tarefas, threads e escalonador](docs/grao-03-threads.md) | Pronto |
 | 4 | Mach-O estático, `write` e `exit` | A fazer |
 | 5 | `fork`, `execve`, `wait4` e arquivos | A fazer |
 | 6 | Portas, direitos e `mach_msg` | A fazer |

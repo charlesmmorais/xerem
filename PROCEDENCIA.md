@@ -8,6 +8,9 @@ De onde vem cada número ou formato que o kernel não inventou. Anotamos valores
 | Pedidos ao Limine: janela física, mapa de memória e endereço do kernel | `limine.rs` | O mesmo documento |
 | Formato das tabelas de páginas, GDT, TSS, IDT, CR0, CR2, CR3 e EFER | `memoria/tabelas.rs`, `segmentos.rs`, `excecoes.rs`, `cpu.rs` | Manual da Intel, volume 3, e manual da AMD, volume 2 |
 | Ideia da tabela de recuperação de faltas | `excecoes.rs`, `linker.ld` | Técnica comum em kernels; o XNU a usa em `osfmk/i386/trap.c` |
+| Registradores do APIC local e seu temporizador | `relogio.rs` | Manual da Intel, volume 3, capítulo do APIC |
+| Frequência e portas do PIT | `relogio.rs` | Documentação pública do chip 8254 e convenção do PC |
+| Escala de prioridades (0 a 127, normal 31) | `threads.rs` | `osfmk/kern/sched.h`, do XNU |
 | Registradores do 16550 e endereço da COM1 | `serial.rs` | Documentação pública do chip 16550 e convenção do PC |
 | Porta `0xf4` e código de saída | `cpu.rs`, `xerem.sh` | Dispositivo `isa-debug-exit` do QEMU |
 | Formato Mach-O: cabeçalho, `LC_SEGMENT_64` e `LC_UNIXTHREAD` | `programas/macho.py` | Definições públicas em `EXTERNAL_HEADERS/mach-o/loader.h` e `osfmk/mach/i386/thread_status.h`, do XNU |
