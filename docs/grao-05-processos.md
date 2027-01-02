@@ -2,7 +2,7 @@
 
 **No fim deste grão**, você digita comandos em um shell, e cada um vira um processo. O mesmo arquivo do shell roda no XNU e dá a mesma resposta.
 
-> Para ver o código como esta lição descreve, rode `git checkout afd3dd4` ou [abra no GitHub](https://github.com/charlesmmorais/xerem/tree/afd3dd4).
+> Para ver o código como esta lição descreve, rode `git checkout 97ecc82` ou [abra no GitHub](https://github.com/charlesmmorais/xerem/tree/97ecc82).
 
 Comece brincando. Rode `./xerem.sh rodar` e, no convite `xerem$`, experimente:
 
@@ -31,9 +31,25 @@ O Unix divide a criação de um programa em duas chamadas, o que parece estranho
 
 A graça está no intervalo. Entre uma e outra, o filho ainda roda o código do pai e pode arrumar a casa: fechar arquivos, ligar tubos. É só por isso que o shell consegue fazer `|` sem que os programas saibam.
 
-Em [`processos.rs`](../kernel/src/processos.rs), `duplicar` copia a memória, os descritores e o estado dos registradores. A única diferença entre pai e filho é a resposta. No XNU, **os dois recebem um número em `rax`**, e é `rdx` que diz quem é quem: 1 no filho, 0 no pai. O costume de "zero no filho" é obra da libSystem.
+Em [`processos.rs`](../kernel/src/processos.rs), `duplicar` faz uma cópia da memória, dos descritores e do estado dos registradores. A única diferença entre pai e filho é a resposta. No XNU, **os dois recebem um número em `rax`**, e é `rdx` que diz quem é quem: 1 no filho, 0 no pai. O costume de "zero no filho" é obra da libSystem.
 
 `trocar` monta o programa novo inteiro **antes** de desfazer o velho. Se algo der errado no meio, o programa que chamou ainda existe para receber o erro.
+
+### Copiar sem copiar
+
+Quase todo `fork` é seguido de um `execve`, que joga a memória fora. Copiá-la antes seria desperdício. Por isso o filho recebe só as **tabelas** de páginas, que apontam para as mesmas páginas do pai:
+
+1. no `fork`, toda página em que se podia escrever passa a ser só de leitura nos dois, com uma marca nossa nas tabelas;
+2. quando um deles escreve, a CPU gera uma falta de página;
+3. o kernel vê a marca, copia **aquela** página, devolve a permissão e repete a instrução. O programa não percebe nada.
+
+Isso se chama **cópia na escrita**. Está em `dividir_entradas` e `separar`, de [`tabelas.rs`](../kernel/src/memoria/tabelas.rs). Cada página ganhou um contador de donos, em [`fisica.rs`](../kernel/src/memoria/fisica.rs), e só fica livre quando o último a larga.
+
+O programa [`multidao`](../programas/src/bin/multidao.rs) cria vinte cópias de um processo de 3 MiB. Copiadas por inteiro, passariam de 60 MiB. O kernel o roda com 8.
+
+Há dois detalhes fáceis de esquecer. O pai também perde a permissão de escrever, e a CPU precisa ser avisada. E o próprio kernel pode ser quem escreve, quando um `read` entrega dados em uma página dividida.
+
+O preço é uma falha nova: a memória pode acabar no meio de uma instrução qualquer, sem chamada que possa devolver um erro. Nesse caso o kernel encerra o programa.
 
 ## 2. Zumbis
 
@@ -69,15 +85,17 @@ Para saber se os testes servem, estragamos o kernel de propósito e vemos se ele
 
 O kernel estava certo, mas só por sorte continuaria assim. Acrescentamos ao programa [`filhos`](../programas/src/bin/filhos.rs) um filho que tenta alterar o próprio código e medimos a resposta no XNU.
 
-## Um defeito que passou
+## Defeitos que passaram
 
-Depois de publicar este grão, uma revisão apontou que o kernel ainda entrava em pânico quando faltava algum recurso. Era verdade. Se a memória bastasse para copiar o processo, mas não para a pilha da thread nova, um programa comum derrubava o sistema inteiro com um `fork`.
+Depois da primeira versão deste grão, uma revisão do código achou problemas que os testes não viam. Cada um virou um teste:
 
-Nossos testes esgotavam a memória, mas nunca naquele ponto exato. A correção veio com um teste que não depende de sorte: `escassez`, em [`demonstracao.rs`](../kernel/src/demonstracao.rs), roda o mesmo programa com uma página livre, depois duas, depois três, até ele conseguir terminar. A memória acaba em todos os pontos possíveis, e o kernel precisa sobreviver a cada um sem perder uma página.
+- **Um programa comum derrubava o kernel.** Bastava a memória acabar em um ponto exato do `fork`. Agora `escassez`, em [`demonstracao.rs`](../kernel/src/demonstracao.rs), roda o mesmo programa com uma página livre, depois duas, depois três, até ele conseguir terminar. A memória acaba em todos os pontos possíveis.
+- **`wait4` perdia a resposta.** Com um endereço ruim para o status, o kernel devolvia um erro, mas já tinha apagado o filho. No XNU, o pai pode pedir de novo. Agora aqui também.
+- **O shell não se recuperava.** Se um `fork` falhasse no meio de uma linha com vários `|`, sobravam tubos abertos e filhos esquecidos. Agora cada ponta de tubo se fecha sozinha ao sair de cena, e os filhos são sempre esperados.
+- **Um teste contava com a sorte.** Ele supunha que um laço de 50 milhões de voltas demoraria o bastante. Agora o filho dorme em um tubo até o pai deixar.
+- **Sair com 139 parecia o sinal 11**, porque um shell mostra os dois com o mesmo número. O programa [`medir`](../programas/src/bin/medir.rs) pergunta direto ao `wait4`.
 
-A mesma revisão notou que sair com 139 e ser encerrado pelo sinal 11 pareciam iguais no gabarito, porque um shell os mostra com o mesmo número. Agora o programa [`medir`](../programas/src/bin/medir.rs) pergunta direto ao `wait4`.
-
-O código com as duas correções está na versão atual, não no commit indicado no começo.
+A lição: o teste que passa só prova que aquele caminho funciona. Vale perguntar por quais caminhos ninguém passou.
 
 ## No XNU
 
@@ -91,18 +109,18 @@ Na [versão de referência](https://github.com/apple-oss-distributions/xnu/tree/
 | `Descritores` | `bsd/kern/kern_descrip.c` |
 | `tubos.rs` | `bsd/kern/sys_pipe.c` |
 | `terminal.rs` | `bsd/kern/tty.c` |
-| `Mapa::copiar_de` | `osfmk/vm/vm_map.c`, função `vm_map_fork` |
+| `Mapa::dividir_com` | `osfmk/vm/vm_map.c`, função `vm_map_fork` |
 
-A maior diferença está na última linha. O XNU não copia a memória no `fork`: as páginas ficam em comum, só para leitura, e cada uma é copiada quando alguém tenta escrever nela. Como quase todo `fork` é seguido de um `execve`, a maioria das cópias nunca acontece.
+O XNU usa a mesma ideia de cópia na escrita, mas não nas tabelas de páginas: quem sabe o que está dividido é a camada de cima, o `vm_map`, com seus objetos de memória. Isso permite também ler páginas de arquivos só quando alguém as usa.
 
-Também faltam aqui: sinais que um programa manda a outro, grupos de processos, pasta atual, escrita em arquivos e listagem de pastas. Por isso o shell não tem `cd` nem `ls`, e Ctrl+C não interrompe nada.
+Ainda faltam aqui: sinais que um programa manda a outro, grupos de processos, pasta atual, escrita em arquivos e listagem de pastas. Por isso o shell não tem `cd` nem `ls`, e Ctrl+C não interrompe nada.
 
 ## Exercícios
 
 1. **Esqueça uma ponta.** Em `executar`, no `sh.rs`, tire o `close(escrita)` do pai e rode `echo a | cat`. O que acontece, e por quê?
 2. **Redirecione.** Faça o shell entender `cat < /xerem/ola`. Dica: tudo acontece entre o `fork` e o `execve`.
 3. **Conte zumbis.** Escreva um programa que cria filhos e nunca chama `wait4`. Quantos cabem? O que acontece com eles quando o pai termina?
-4. **Pense.** Com as tabelas de páginas e as faltas do grão 2, como você faria o `fork` sem copiar nada?
+4. **Pense.** A pilha de um programa tem 64 KiB, todos alocados no começo. Com as faltas de página, como você a faria crescer só quando preciso?
 
 ## Próximo grão
 

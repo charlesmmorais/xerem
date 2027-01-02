@@ -21,4 +21,5 @@ De onde vem cada número ou formato que o kernel não inventou. Anotamos valores
 | Instrução `syscall` e seus registradores | `cpu.rs`, `excecoes.rs` | Manual da AMD, volume 2 |
 | Números de erro | `arquivos.rs` | `bsd/sys/errno.h`, do XNU |
 | Respostas de `fork`, status de `wait4` e opções | `processos.rs`, `programas/src/lib.rs` | `osfmk/i386/bsd_i386.c` e `bsd/sys/wait.h`, do XNU, conferidos no PureDarwin |
+| Ordem do `wait4`: primeiro o status, depois recolher o filho | `chamadas.rs` | Observada em `bsd/kern/kern_exit.c` e medida no PureDarwin |
 | Resultados esperados | `programas/esperado.txt` | Medidos no PureDarwin 2026.12 (`xnu-12377.121.6`, x86_64) |

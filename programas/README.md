@@ -22,6 +22,8 @@ Os de cima são em assembly e testam uma coisa só. Os de baixo são em Rust, em
 | --- | --- |
 | `sh`, `echo`, `cat` | um shell mínimo e dois utilitários |
 | `filhos` | `fork` e `wait4`: cópia da memória, status, erros |
+| `multidao` | vinte cópias de um processo grande, cada uma com as suas mudanças |
+| `limites` | chega ao máximo de tubos e de processos e confere que tudo volta ao normal |
 | `troca` | `execve`: argumentos, programa que não existe, endereços ruins |
 | `arquivo` | `open`, `read`, `lseek`, `dup2` e `close` |
 | `tubo` | `pipe`: espera dos dois lados, fim da entrada, SIGPIPE |
