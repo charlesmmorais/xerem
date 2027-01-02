@@ -47,6 +47,16 @@ impl Tarefa {
         Ok(())
     }
 
+    /// Uma tarefa nova com uma cópia de toda a memória desta.
+    pub fn duplicar(&self) -> Result<Self, Erro> {
+        let mut nova = Self::nova()?;
+        if let Err(erro) = nova.mapa.copiar_de(&self.mapa) {
+            nova.terminar();
+            return Err(erro);
+        }
+        Ok(nova)
+    }
+
     pub fn raiz(&self) -> Fisico {
         self.mapa.raiz()
     }

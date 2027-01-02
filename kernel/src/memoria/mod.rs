@@ -23,7 +23,7 @@ const PILHA_PAGINAS: u64 = 16;
 
 /// Pilhas das outras threads, logo acima. Cada uma ocupa a metade de cima do
 /// seu espaço; a de baixo fica sem mapear e serve de guarda.
-pub const PILHAS_DE_THREADS: usize = 16;
+pub const PILHAS_DE_THREADS: usize = 32;
 const PILHA_DE_THREAD_PAGINAS: u64 = 4;
 const ESPACO_POR_PILHA: u64 = 2 * PILHA_DE_THREAD_PAGINAS * PAGINA;
 

@@ -77,6 +77,42 @@ testar_em() {
     fi
 }
 
+# Digita no shell como uma pessoa: espera o convite antes de cada comando.
+testar_shell() {
+    local saida=build/saida-shell.txt codigo=0
+    : > "$saida"
+    esperar() { # texto quantas-vezes
+        for _ in $(seq 300); do
+            if [ "$(grep -ac "$1" "$saida")" -ge "$2" ]; then return; fi
+            sleep 0.2
+        done
+    }
+    # Os testes de antes também mostram convites. Contamos a partir daqui.
+    {
+        esperar 'Digite ajuda' 1
+        local antes
+        antes=$(sed '/Digite ajuda/,$d' "$saida" | grep -ac 'xerem\$ ')
+        esperar 'xerem\$ ' $((antes + 1))
+        printf 'echo ola, tecladi\177o | cat\r' # \177 é o Backspace
+        esperar 'xerem\$ ' $((antes + 2))
+        printf 'cat\reste texto volta\r\004' # Ctrl+D encerra a entrada do cat
+        esperar 'xerem\$ ' $((antes + 3))
+        printf 'exit 5\r'
+        esperar 'O shell saiu' 1 # mantém a serial aberta até o fim
+    } | timeout 90 "${QEMU[@]}" -display none -serial stdio \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 > "$saida" || codigo=$?
+    tr -d '\r' < "$saida" > "$saida.limpa"
+    if grep -aqx 'ola, teclado' "$saida.limpa" &&
+        [ "$(grep -acx 'este texto volta' "$saida.limpa")" -eq 2 ] && # o eco e a cópia
+        grep -aqx 'O shell saiu com 5.' "$saida.limpa"; then
+        echo "ok     shell"
+    else
+        echo "FALHOU shell (código $codigo); saída em $saida:"
+        tail -20 "$saida"
+        return 1
+    fi
+}
+
 # O QEMU sai com (valor * 2) + 1: sucesso 0x10 vira 33, falha 0x11 vira 35.
 SUCESSO=33
 PANICO=35
@@ -94,6 +130,8 @@ case "${1:-}" in
         ./programas/conferir.py build/saida-uefi.txt programas/esperado.txt
         # Com mais RAM, parte dela fica acima de 4 GiB e a janela física cresce.
         testar_em muita-ram $SUCESSO "O kernel continua de pé" -m 5G
+        compilar --features teste-shell
+        testar_shell
         compilar --features teste-estouro
         testar_em estouro $PANICO "falta dupla"
         ;;

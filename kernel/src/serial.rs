@@ -14,6 +14,8 @@ const FILA: u16 = COM1 + 2;
 const FORMATO: u16 = COM1 + 3;
 const ESTADO: u16 = COM1 + 5;
 
+/// Bit do ESTADO que diz "chegou um byte".
+const CHEGOU: u8 = 1 << 0;
 /// Bit do ESTADO que diz "pode mandar o próximo byte".
 const PODE_ENVIAR: u8 = 1 << 5;
 
@@ -36,6 +38,16 @@ fn enviar(byte: u8) {
             core::hint::spin_loop();
         }
         escrever_porta(DADOS, byte);
+    }
+}
+
+/// O próximo byte recebido, se houver.
+pub fn receber() -> Option<u8> {
+    // SAFETY: as mesmas portas de `iniciar`.
+    unsafe {
+        let estado = ler_porta(ESTADO);
+        // Sem nenhum chip ali, a leitura devolve tudo ligado.
+        (estado != 0xff && estado & CHEGOU != 0).then(|| ler_porta(DADOS))
     }
 }
 

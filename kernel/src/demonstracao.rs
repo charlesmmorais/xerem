@@ -2,11 +2,14 @@
 //!
 //! Se algo aqui falhar, o kernel entra em pânico e os testes acusam.
 
+use crate::arquivos::Descritores;
 use crate::excecoes::{experimentar_escrita, experimentar_leitura};
 use crate::memoria::tabelas::Permissao;
 use crate::memoria::{self, MAPA_DO_KERNEL, PAGINA, Virtual, fisica};
+use crate::processos::{self, Fim};
 use crate::tarefas::Tarefa;
-use crate::{limine, println, processos, relogio, threads};
+use crate::{limine, println, relogio, threads};
+use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Grão 2: mapeia uma página, usa, desfaz e confere cada passo.
@@ -108,18 +111,59 @@ fn tarefas_isoladas() {
     }
 }
 
-/// Grão 4: roda cada programa que veio com o kernel.
+/// Grãos 4 e 5: roda cada programa que veio com o kernel.
 ///
 /// As linhas que começam com `---` são para `programas/conferir.py`, que compara
 /// o que há entre elas com a resposta do XNU.
 pub fn programas() {
-    for arquivo in limine::arquivos() {
+    for limine::Arquivo { nome, .. } in limine::arquivos() {
         let antes = fisica::quantas_livres();
-        println!("--- {}", arquivo.nome);
-        match processos::executar(arquivo.nome, arquivo.conteudo) {
-            Ok(fim) => println!("--- {}: {}", arquivo.nome, fim.codigo()),
-            Err(erro) => println!("--- {}: não rodou: {erro:?}", arquivo.nome),
+        println!("--- {nome}");
+        match rodar(nome, Descritores::sem_entrada()) {
+            Ok(fim) => println!("--- {nome}: {}", fim.codigo()),
+            Err(erro) => println!("--- {nome}: não rodou: {erro:?}"),
         }
-        assert_eq!(fisica::quantas_livres(), antes, "o programa deixou memória para trás");
+        assert_eq!(fisica::quantas_livres(), antes, "{nome} deixou memória para trás");
+    }
+}
+
+/// Um shell de verdade, com quem estiver no teclado.
+pub fn shell() {
+    println!("\nDigite ajuda para ver o que dá para fazer.\n");
+    match rodar("sh", Descritores::com_terminal()) {
+        Ok(fim) => println!("O shell saiu com {}.", fim.codigo()),
+        Err(erro) => println!("O shell não rodou: {erro:?}"),
+    }
+}
+
+fn rodar(nome: &str, descritores: Descritores) -> Result<Fim, processos::Erro> {
+    let mut caminho = Texto::<128>::novo();
+    write!(caminho, "/xerem/{nome}").expect("nome comprido demais");
+    processos::executar(caminho.como_str(), descritores)
+}
+
+/// Um texto de tamanho limitado, já que o kernel não tem onde alocar um maior.
+struct Texto<const MAXIMO: usize> {
+    bytes: [u8; MAXIMO],
+    usados: usize,
+}
+
+impl<const MAXIMO: usize> Texto<MAXIMO> {
+    fn novo() -> Self {
+        Self { bytes: [0; MAXIMO], usados: 0 }
+    }
+
+    fn como_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.usados]).expect("só recebe textos inteiros")
+    }
+}
+
+impl<const MAXIMO: usize> Write for Texto<MAXIMO> {
+    fn write_str(&mut self, texto: &str) -> fmt::Result {
+        let fim = self.usados + texto.len();
+        let lugar = self.bytes.get_mut(self.usados..fim).ok_or(fmt::Error)?;
+        lugar.copy_from_slice(texto.as_bytes());
+        self.usados = fim;
+        Ok(())
     }
 }

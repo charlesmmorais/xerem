@@ -1,14 +1,22 @@
 //! Processos: a visão Unix de um programa em execução.
 //!
-//! O Mach conhece tarefas e threads. O BSD põe por cima o que o Unix espera: um
-//! programa vindo de um arquivo, com argumentos, que termina com um código.
+//! O Mach conhece tarefas e threads. O BSD põe por cima o que o Unix espera:
+//! números, pais e filhos, arquivos abertos e um código de saída.
 
+use crate::argumentos::Argumentos;
+use crate::arquivos::{self, Descritores};
+use crate::cpu;
 use crate::excecoes::{self, Quadro};
 use crate::macho;
-use crate::memoria::{Fisico, PAGINA, Virtual, tabelas, tabelas::Permissao};
+use crate::memoria::tabelas;
 use crate::tarefas::Tarefa;
-use crate::threads;
+use crate::threads::{self, Aguardada, Evento};
 use crate::unico::Unico;
+
+pub type Pid = u32;
+
+/// Pai dos programas que o kernel inicia e dos que ficaram órfãos.
+pub const KERNEL: Pid = 0;
 
 /// Como um processo terminou.
 #[derive(Clone, Copy)]
@@ -27,13 +35,24 @@ impl Fim {
             Self::Sinal(sinal) => 128 + sinal as u32,
         }
     }
+
+    /// O formato que `wait4` entrega ao pai.
+    pub fn status(self) -> u32 {
+        match self {
+            Self::Saiu(codigo) => (codigo as u32) << 8,
+            Self::Sinal(sinal) => sinal as u32,
+        }
+    }
 }
 
 #[derive(Debug)]
 #[allow(dead_code)] // o motivo só aparece na mensagem, via Debug
 pub enum Erro {
+    NaoExiste,
     Arquivo(macho::Erro),
     Memoria(tabelas::Erro),
+    /// Já há processos demais.
+    SemVaga,
 }
 
 impl From<macho::Erro> for Erro {
@@ -49,104 +68,217 @@ impl From<tabelas::Erro> for Erro {
 }
 
 struct Processo {
-    /// Tabelas de páginas da tarefa. É por elas que achamos o processo atual.
-    raiz: Fisico,
+    pid: Pid,
+    pai: Pid,
+    tarefa: Tarefa,
+    descritores: Descritores,
+    /// Estado em que a thread dele entra no programa pela primeira vez.
     inicio: Quadro,
+    /// Falta só no instante entre entrar na lista e a thread ser criada.
+    thread: Option<Aguardada>,
+    /// Preenchido quando ele termina. Até o pai perguntar, o processo continua
+    /// na lista só para guardar esta resposta: é um *zumbi*.
     fim: Option<Fim>,
 }
 
-static PROCESSOS: Unico<[Option<Processo>; 8]> = Unico::novo([const { None }; 8]);
+/// Menos do que threads, para sempre haver pilha para cada um.
+const MAXIMO: usize = 24;
 
-/// Executa `acao` sobre o processo daquela tarefa.
-fn usar<R>(raiz: Fisico, acao: impl FnOnce(&mut Processo) -> R) -> R {
-    PROCESSOS.usar(|todos| {
-        let processo = todos.iter_mut().flatten().find(|p| p.raiz == raiz);
-        acao(processo.expect("a tarefa tem um processo"))
-    })
+struct Lista {
+    processos: [Option<Processo>; MAXIMO],
+    ultimo_pid: Pid,
 }
 
-/// Roda um programa até o fim.
-pub fn executar(nome: &str, arquivo: &[u8]) -> Result<Fim, Erro> {
-    let mut tarefa = Tarefa::nova()?;
-    let inicio = match preparar(&mut tarefa, nome, arquivo) {
-        Ok(inicio) => inicio,
-        Err(erro) => {
-            tarefa.terminar(); // devolve o que já tinha sido carregado
-            return Err(erro);
-        }
-    };
+static LISTA: Unico<Lista> =
+    Unico::novo(Lista { processos: [const { None }; MAXIMO], ultimo_pid: 0 });
 
-    let raiz = tarefa.raiz();
-    PROCESSOS.usar(|todos| {
-        let vaga = todos.iter_mut().find(|p| p.is_none()).expect("processos demais");
-        *vaga = Some(Processo { raiz, inicio, fim: None });
-    });
-    threads::esperar_fim(threads::criar(raiz, threads::NORMAL, comecar, 0));
+impl Lista {
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut Processo> {
+        self.processos.iter_mut().flatten()
+    }
 
-    let processo = PROCESSOS.usar(|todos| {
-        todos.iter_mut().find_map(|p| p.take_if(|p| p.raiz == raiz)).expect("ainda está na lista")
-    });
-    tarefa.terminar();
-    Ok(processo.fim.expect("um processo só termina por `encerrar_atual`"))
+    fn incluir(
+        &mut self,
+        pai: Pid,
+        tarefa: Tarefa,
+        descritores: Descritores,
+        inicio: impl FnOnce(Pid) -> Quadro,
+    ) -> Pid {
+        self.ultimo_pid += 1;
+        let pid = self.ultimo_pid;
+        let raiz = tarefa.raiz();
+        let vaga = self.processos.iter_mut().find(|p| p.is_none()).expect("quem chamou conferiu");
+        let thread = threads::criar(raiz, threads::NORMAL, comecar, 0);
+        let (inicio, thread) = (inicio(pid), Some(thread));
+        *vaga = Some(Processo { pid, pai, tarefa, descritores, inicio, thread, fim: None });
+        pid
+    }
+
+    fn tem_vaga(&self) -> bool {
+        self.processos.iter().any(Option::is_none)
+    }
+}
+
+/// Executa `acao` sobre o processo que está rodando.
+///
+/// Como no XNU, a thread leva à tarefa, e a tarefa ao processo.
+fn com_atual<R>(acao: impl FnOnce(&mut Processo) -> R) -> R {
+    let raiz = threads::raiz_atual();
+    LISTA.usar(|lista| {
+        let atual = lista.iter_mut().find(|p| p.fim.is_none() && p.tarefa.raiz() == raiz);
+        acao(atual.expect("a tarefa atual tem um processo"))
+    })
 }
 
 /// Primeira e única função de kernel da thread de um processo.
 extern "C" fn comecar(_: u64) {
-    let inicio = usar(threads::raiz_atual(), |p| p.inicio);
+    let inicio = com_atual(|p| p.inicio);
     excecoes::entrar_no_programa(&inicio)
 }
 
-/// Encerra o processo que está rodando.
+pub fn pid() -> Pid {
+    com_atual(|p| p.pid)
+}
+
+pub fn pid_do_pai() -> Pid {
+    com_atual(|p| p.pai)
+}
+
+/// Os arquivos abertos do processo atual.
+pub fn com_descritores<R>(acao: impl FnOnce(&mut Descritores) -> R) -> R {
+    com_atual(|p| acao(&mut p.descritores))
+}
+
+/// Inicia um programa em nome do kernel e espera que ele termine, junto com
+/// todos os que deixar órfãos.
+pub fn executar(caminho: &str, descritores: Descritores) -> Result<Fim, Erro> {
+    let argumentos = Argumentos::do_kernel(caminho).ok_or(tabelas::Erro::SemMemoria)?;
+    let (tarefa, inicio) = carregar(caminho, &argumentos)?;
+    drop(argumentos);
+    let pid = LISTA.usar(|lista| lista.incluir(KERNEL, tarefa, descritores, |_| inicio));
+
+    let mut resultado = None;
+    while let Ok(Some((qual, fim))) = esperar_filho(KERNEL, None, true) {
+        if qual == pid {
+            resultado = Some(fim);
+        }
+    }
+    Ok(resultado.expect("o programa era filho do kernel"))
+}
+
+/// `fork`: cria uma cópia do processo atual, que continua do mesmo ponto.
+/// Devolve o número do filho, e nunca roda no filho: ele já começa fora daqui.
+pub fn duplicar(quadro: &Quadro) -> Result<Pid, Erro> {
+    let raiz = threads::raiz_atual();
+    LISTA.usar(|lista| {
+        if !lista.tem_vaga() {
+            return Err(Erro::SemVaga);
+        }
+        let pai = lista.iter_mut().find(|p| p.fim.is_none() && p.tarefa.raiz() == raiz);
+        let pai = pai.expect("a tarefa atual tem um processo");
+        let (pid_do_pai, tarefa) = (pai.pid, pai.tarefa.duplicar()?);
+        let descritores = pai.descritores.duplicar();
+        // A única diferença entre os dois é o que `fork` responde.
+        Ok(lista.incluir(pid_do_pai, tarefa, descritores, |pid| quadro.respondendo(pid as u64, 1)))
+    })
+}
+
+/// `execve`: troca o programa do processo atual. O número, o pai e os arquivos
+/// abertos continuam os mesmos. Em caso de erro, nada muda.
+pub fn trocar(caminho: &str, argumentos: &Argumentos) -> Result<Quadro, Erro> {
+    let (nova, inicio) = carregar(caminho, argumentos)?;
+    // Deste ponto em diante não há como falhar. Entre trocar a tarefa na lista
+    // e na thread, ninguém pode procurar o processo atual.
+    let velha = cpu::sem_interrupcoes(|| {
+        let raiz = nova.raiz();
+        let velha = com_atual(|p| core::mem::replace(&mut p.tarefa, nova));
+        threads::mudar_de_tarefa(raiz);
+        velha
+    });
+    velha.terminar();
+    Ok(inicio)
+}
+
+/// Encerra o processo atual. A memória dele fica para quem o esperar devolver,
+/// porque esta função ainda roda com as tabelas de páginas dele.
 pub fn encerrar_atual(fim: Fim) -> ! {
-    usar(threads::raiz_atual(), |p| p.fim = Some(fim));
+    // Fechar um tubo pode acordar outra thread, mas não troca de thread.
+    let descritores = com_descritores(core::mem::take);
+    descritores.fechar_todos();
+
+    let pai = cpu::sem_interrupcoes(|| {
+        let (pid, pai) = com_atual(|p| (p.pid, p.pai));
+        LISTA.usar(|lista| {
+            for processo in lista.iter_mut() {
+                if processo.pai == pid {
+                    processo.pai = KERNEL;
+                }
+            }
+        });
+        com_atual(|p| p.fim = Some(fim));
+        pai
+    });
+    threads::acordar(Evento::Filho(pai));
+    threads::acordar(Evento::Filho(KERNEL)); // pode ter herdado um zumbi
     threads::terminar()
 }
 
-/// Põe o programa na memória e devolve o estado em que ele começa.
-fn preparar(tarefa: &mut Tarefa, nome: &str, arquivo: &[u8]) -> Result<Quadro, Erro> {
+/// Não há filho como o pedido, nem vivo nem zumbi.
+pub struct SemFilhos;
+
+/// Espera um filho de `pai` terminar, retira-o da lista e diz como acabou.
+/// Sem `bloquear`, devolve `None` se nenhum terminou ainda.
+pub fn esperar_filho(
+    pai: Pid,
+    qual: Option<Pid>,
+    bloquear: bool,
+) -> Result<Option<(Pid, Fim)>, SemFilhos> {
+    let serve = |p: &Processo| p.pai == pai && qual.is_none_or(|pid| p.pid == pid);
+    let mut achado = None;
+    let mut procurar = || {
+        LISTA.usar(|lista| {
+            if !lista.iter_mut().any(|p| serve(p)) {
+                achado = Some(Err(SemFilhos));
+            }
+            for vaga in &mut lista.processos {
+                if let Some(zumbi) = vaga.take_if(|p| serve(p) && p.fim.is_some()) {
+                    achado = Some(Ok(zumbi));
+                    break;
+                }
+            }
+        });
+        achado.is_some()
+    };
+    if bloquear {
+        threads::esperar(Evento::Filho(pai), procurar);
+    } else {
+        procurar();
+    }
+
+    let Some(achado) = achado else { return Ok(None) };
+    let zumbi = achado?;
+    threads::esperar_fim(zumbi.thread.expect("todo processo na lista tem uma thread"));
+    zumbi.tarefa.terminar();
+    Ok(Some((zumbi.pid, zumbi.fim.expect("só retiramos os que terminaram"))))
+}
+
+/// Põe um programa em uma tarefa nova e devolve o estado em que ele começa.
+fn carregar(caminho: &str, argumentos: &Argumentos) -> Result<(Tarefa, Quadro), Erro> {
+    let arquivo = arquivos::achar(caminho).ok_or(Erro::NaoExiste)?;
+    let mut tarefa = Tarefa::nova()?;
+    match preparar(&mut tarefa, arquivo, argumentos) {
+        Ok(inicio) => Ok((tarefa, inicio)),
+        Err(erro) => {
+            tarefa.terminar(); // devolve o que já tinha sido carregado
+            Err(erro)
+        }
+    }
+}
+
+fn preparar(tarefa: &mut Tarefa, arquivo: &[u8], argumentos: &Argumentos) -> Result<Quadro, Erro> {
     let entrada = macho::ler(arquivo, |s| {
         tarefa.alocar(s.endereco, s.tamanho, s.conteudo, s.permissao).map_err(Erro::from)
     })?;
-    let pilha = montar_pilha(tarefa, nome)?;
+    let pilha = argumentos.montar_pilha(tarefa)?;
     Ok(Quadro::de_programa(entrada, pilha))
-}
-
-/// Topo da pilha de um programa, o mesmo endereço que no XNU.
-const PILHA_TOPO: u64 = 0x0000_7ff7_bff0_0000;
-/// O XNU dá 8 MiB e só aloca o que for usado. Nós alocamos tudo, então damos menos.
-const PILHA_TAMANHO: u64 = 16 * PAGINA;
-
-/// Cria a pilha com o que o programa espera achar nela e devolve onde começa.
-///
-/// De baixo para cima: a quantidade de argumentos; o endereço de cada um; zero;
-/// o de cada variável de ambiente (nenhuma); zero; o de cada texto que o kernel
-/// quer passar; zero; e por fim os textos.
-fn montar_pilha(tarefa: &mut Tarefa, nome: &str) -> Result<Virtual, tabelas::Erro> {
-    const PREFIXO: &str = "executable_path=/xerem/";
-    const ANTES_DO_CAMINHO: u64 = "executable_path=".len() as u64;
-    const PALAVRAS: usize = 6;
-    assert!(nome.len() < 256, "nome de programa comprido demais");
-
-    // Montamos uma cópia da última página e a entregamos pronta à tarefa.
-    let mut pagina = [0u8; PAGINA as usize];
-    let base = PILHA_TOPO - PAGINA;
-
-    let tamanho = (PREFIXO.len() + nome.len() + 1).next_multiple_of(8);
-    let textos = pagina.len() - 16 - tamanho;
-    pagina[textos..][..PREFIXO.len()].copy_from_slice(PREFIXO.as_bytes());
-    pagina[textos + PREFIXO.len()..][..nome.len()].copy_from_slice(nome.as_bytes());
-
-    // O argumento 0 é o caminho, que já está dentro do outro texto.
-    let do_kernel = base + textos as u64;
-    let caminho = do_kernel + ANTES_DO_CAMINHO;
-    let palavras: [u64; PALAVRAS] = [1, caminho, 0, 0, do_kernel, 0];
-    let inicio = textos - size_of_val(&palavras);
-    for (lugar, palavra) in pagina[inicio..].as_chunks_mut().0.iter_mut().zip(palavras) {
-        *lugar = palavra.to_le_bytes();
-    }
-
-    let vazia = PILHA_TAMANHO - PAGINA;
-    tarefa.alocar(Virtual(PILHA_TOPO - PILHA_TAMANHO), vazia, &[], Permissao::Dados)?;
-    tarefa.alocar(Virtual(base), PAGINA, &pagina, Permissao::Dados)?;
-    Ok(Virtual(base + inicio as u64))
 }

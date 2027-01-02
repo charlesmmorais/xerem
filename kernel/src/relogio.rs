@@ -6,7 +6,7 @@
 
 use crate::cpu::{self, escrever_porta, ler_porta};
 use crate::memoria::{self, Fisico, Virtual};
-use crate::threads;
+use crate::{terminal, threads};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Exceção que escolhemos para o relógio. As 32 primeiras são da própria CPU.
@@ -92,6 +92,7 @@ pub fn tique() {
     // Avisa o APIC antes de trocar de thread. Se deixássemos para depois,
     // ele seguraria os próximos tiques até esta thread voltar a rodar.
     escrever(apic::FIM_DA_INTERRUPCAO, 0);
+    terminal::recolher();
     threads::acordar(threads::Evento::Hora(agora));
     threads::escalonar();
 }

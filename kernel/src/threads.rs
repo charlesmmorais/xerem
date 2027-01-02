@@ -6,6 +6,7 @@
 
 use crate::cpu;
 use crate::memoria::{self, Fisico, Virtual};
+use crate::processos::Pid;
 use crate::segmentos;
 use crate::unico::Unico;
 use core::arch::global_asm;
@@ -22,6 +23,12 @@ pub enum Evento {
     Hora(u64),
     /// A thread desta posição terminou.
     Fim(usize),
+    /// Um filho deste processo terminou.
+    Filho(Pid),
+    /// Entrou ou saiu algo deste tubo, ou um dos lados fechou.
+    Tubo(usize),
+    /// Há uma linha digitada.
+    Teclado,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -234,6 +241,15 @@ pub extern "C" fn terminar() -> ! {
 /// As tabelas de páginas da thread atual, que identificam a tarefa dela.
 pub fn raiz_atual() -> Fisico {
     ESCALONADOR.usar(|e| e.atual().raiz)
+}
+
+/// Passa a thread atual para outra tarefa.
+pub fn mudar_de_tarefa(raiz: Fisico) {
+    ESCALONADOR.usar(|e| {
+        e.atual().raiz = raiz;
+        // SAFETY: a parte do kernel é igual em todos os mapas.
+        unsafe { cpu::trocar_mapa(raiz.0) };
+    });
 }
 
 /// Há alguma thread que usa estas tabelas de páginas?

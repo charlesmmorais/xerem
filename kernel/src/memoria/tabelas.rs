@@ -4,7 +4,7 @@
 //! dá exatamente uma página. A CPU usa 9 bits do endereço para escolher a
 //! entrada em cada nível; os 12 bits que sobram são a posição na página.
 
-use super::{Fisico, LIMITE_DO_USUARIO, Virtual, fisica};
+use super::{Fisico, LIMITE_DO_USUARIO, PAGINA, Virtual, fisica};
 use crate::cpu;
 
 const PRESENTE: u64 = 1 << 0;
@@ -130,6 +130,15 @@ impl Mapa {
         Ok(novo)
     }
 
+    /// Copia todas as páginas da metade de baixo de `outro`, com as permissões.
+    ///
+    /// O XNU deixa as páginas em comum e só copia uma quando alguém escreve
+    /// nela. Nós copiamos tudo de uma vez, que é mais simples e mais lento.
+    pub fn copiar_de(&mut self, outro: &Self) -> Result<(), Erro> {
+        // SAFETY: `raiz` é a tabela de nível 4 de um mapa que existe.
+        unsafe { copiar_entradas(outro.raiz, self.raiz, 4, METADE) }
+    }
+
     /// Libera as páginas da metade de baixo, as tabelas delas e a raiz.
     ///
     /// # Safety
@@ -149,6 +158,37 @@ impl Mapa {
 
 const ENTRADAS: usize = 512;
 const METADE: usize = ENTRADAS / 2;
+
+/// Copia o que as primeiras `quantas` entradas de `de` alcançam para `para`,
+/// que está vazia. Se faltar memória, o que já foi copiado fica em `para`.
+///
+/// # Safety
+/// As duas precisam ser tabelas daquele nível.
+unsafe fn copiar_entradas(
+    de: Fisico,
+    para: Fisico,
+    nivel: u32,
+    quantas: usize,
+) -> Result<(), Erro> {
+    for indice in 0..quantas {
+        // SAFETY: as tabelas têm 512 entradas. O resto é garantido por quem chama.
+        unsafe {
+            let entrada = de.ponteiro::<u64>().add(indice).read();
+            if entrada & PRESENTE == 0 {
+                continue;
+            }
+            let (velha, nova) =
+                (Fisico(entrada & ENDERECO), fisica::alocar().ok_or(Erro::SemMemoria)?);
+            para.ponteiro::<u64>().add(indice).write(nova.0 | entrada & !ENDERECO);
+            if nivel > 1 {
+                copiar_entradas(velha, nova, nivel - 1, ENTRADAS)?;
+            } else {
+                velha.ponteiro::<u8>().copy_to_nonoverlapping(nova.ponteiro(), PAGINA as usize);
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Libera tudo o que as primeiras `quantas` entradas de `tabela` alcançam.
 ///

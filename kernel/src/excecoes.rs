@@ -112,10 +112,12 @@ pub struct Quadro {
     // Daqui em diante, quem empilha é a CPU.
     rip: u64,
     cs: u64,
-    pub rflags: u64,
+    rflags: u64,
     rsp: u64,
     ss: u64,
 }
+
+const CARRY: u64 = 1;
 
 impl Quadro {
     /// Estado inicial de um programa: tudo zerado, menos onde começa e a pilha.
@@ -129,6 +131,17 @@ impl Quadro {
             rflags: INTERRUPCOES_LIGADAS,
             ..Self::default()
         }
+    }
+
+    /// O mesmo estado, mas com a resposta de uma chamada que deu certo.
+    pub fn respondendo(&self, primeiro: u64, segundo: u64) -> Self {
+        Self { rax: primeiro, rdx: segundo, rflags: self.rflags & !CARRY, ..*self }
+    }
+
+    /// O XNU avisa um erro ligando a flag de carry, com o errno em rax.
+    pub fn recusar(&mut self, errno: u64) {
+        self.rax = errno;
+        self.rflags |= CARRY;
     }
 
     fn e_de_programa(&self) -> bool {
@@ -172,7 +185,7 @@ unsafe extern "C" {
     static recuperacao_fim: [u64; 2];
     fn tentar_ler(endereco: u64) -> i64;
     fn tentar_escrever(endereco: u64) -> i64;
-    fn copiar(destino: *mut u8, origem: u64, tamanho: usize) -> i64;
+    fn copiar(destino: u64, origem: u64, tamanho: usize) -> i64;
     fn voltar_para(quadro: *const Quadro) -> !;
     fn entrada_de_chamada();
 }
@@ -217,16 +230,27 @@ pub fn experimentar_escrita(endereco: Virtual) -> Result<(), Recusa> {
 }
 
 /// Copia da memória do programa atual, sem confiar no endereço que ele deu.
-///
-/// Primeiro o limite: sem ele, o programa pediria ao kernel que lesse a memória
-/// do próprio kernel. Depois a tabela de recuperação cuida do resto.
 pub fn copiar_do_usuario(origem: Virtual, destino: &mut [u8]) -> Result<(), Recusa> {
-    let fim = origem.0.checked_add(destino.len() as u64).ok_or(Recusa::SemPagina)?;
-    if fim > memoria::LIMITE_DO_USUARIO {
-        return Err(Recusa::SemPagina);
-    }
+    conferir_limite(origem, destino.len())?;
     // SAFETY: `destino` é nosso, e uma falha na origem é contornada.
-    resultado(unsafe { copiar(destino.as_mut_ptr(), origem.0, destino.len()) })
+    resultado(unsafe { copiar(destino.as_mut_ptr() as u64, origem.0, destino.len()) })
+}
+
+/// O caminho inverso. O kernel respeita as páginas de só leitura, então nem por
+/// aqui um programa consegue alterar o próprio código.
+pub fn copiar_para_o_usuario(origem: &[u8], destino: Virtual) -> Result<(), Recusa> {
+    conferir_limite(destino, origem.len())?;
+    // SAFETY: o destino está na parte dos programas, e uma falha é contornada.
+    resultado(unsafe { copiar(destino.0, origem.as_ptr() as u64, origem.len()) })
+}
+
+/// Sem isto, o programa pediria ao kernel que mexesse na memória do próprio
+/// kernel. Do que não está mapeado, quem cuida é a tabela de recuperação.
+fn conferir_limite(endereco: Virtual, tamanho: usize) -> Result<(), Recusa> {
+    match endereco.0.checked_add(tamanho as u64) {
+        Some(fim) if fim <= memoria::LIMITE_DO_USUARIO => Ok(()),
+        _ => Err(Recusa::SemPagina),
+    }
 }
 
 /// Começa um programa na thread atual, sem volta.

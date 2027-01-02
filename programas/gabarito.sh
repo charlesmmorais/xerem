@@ -28,8 +28,11 @@ cat > rodar.sh <<'FIM'
 exec >/dev/console 2>&1
 echo "XEREM sistema $(uname -v)"
 for p in /xerem/*; do
-  $p > /tmp/saida 2>&1
+  $p < /dev/null > /tmp/saida 2>&1
   echo "XEREM resultado ${p:t} $? $(md5sum < /tmp/saida | cut -c1-32)"
+  while IFS= read -r linha || [ -n "$linha" ]; do
+    echo "XEREM texto ${p:t}: $linha"
+  done < /tmp/saida
 done
 echo "XEREM fim"
 FIM
@@ -78,6 +81,7 @@ grep -aq 'XEREM fim' serial.txt || { echo "erro: o teste não terminou; veja bui
 
 tr -d '\r' < serial.txt | grep -a 'XEREM sistema' | sed 's/.*XEREM sistema //'
 tr -d '\r' < serial.txt | grep -ao 'XEREM resultado .*' | cut -d' ' -f3- | sort > obtido.txt
+tr -d '\r' < serial.txt | grep -ao 'XEREM texto .*' | cut -d' ' -f3- > textos.txt
 if diff ../../programas/esperado.txt obtido.txt; then
     echo "ok     o XNU respondeu como em programas/esperado.txt"
 else
